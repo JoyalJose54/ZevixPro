@@ -100,6 +100,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
               ),
               const Divider(),
+              SwitchListTile(
+                secondary: const Icon(Icons.closed_caption_outlined, color: Colors.white70),
+                title: const Text("Auto Subtitles", style: TextStyle(color: Colors.white)),
+                subtitle: const Text(
+                    "Automatically load a subtitle file with the same name as the video (e.g. Movie.srt or Movie.en.srt)",
+                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                activeThumbColor: AppTheme.accentColor,
+                value: _prefs.autoSubtitles,
+                onChanged: (val) async {
+                  await _prefs.setAutoSubtitles(val);
+                  setState(() {});
+                },
+              ),
+              const Divider(),
               ListTile(
                 leading: const Icon(Icons.tune, color: Colors.white70),
                 title: const Text("Player Controls", style: TextStyle(color: Colors.white)),
@@ -275,6 +289,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final size = _prefs.subtitleSize;
     final color = _prefs.subtitleColor;
     final background = _prefs.subtitleBackground;
+    final native = _prefs.nativeSubtitles;
+    final pastel = _prefs.pastelSubtitles;
+    final shownColor = pastel ? SubtitleStyleOptions.pastel(color) : color;
 
     Widget row({required IconData icon, required String title, required String subtitle, required Widget control}) {
       return Padding(
@@ -325,16 +342,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: background ? const Color(0xB0000000) : Colors.transparent,
+                color: background && !native ? const Color(0xB0000000) : Colors.transparent,
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
                 "This is how your subtitles will look.",
                 style: TextStyle(
-                  fontFamily: font,
-                  fontSize: 18 * size / 100,
-                  color: color,
-                  shadows: background
+                  fontFamily: native ? null : font,
+                  fontSize: native ? 18 : 18 * size / 100,
+                  color: native ? Colors.white : shownColor,
+                  shadows: background && !native
                       ? null
                       : const [Shadow(color: Colors.black, blurRadius: 3, offset: Offset(1, 1))],
                 ),
@@ -342,6 +359,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const Divider(),
+          row(
+            icon: Icons.auto_awesome_outlined,
+            title: "Use Native Subtitles",
+            subtitle: "Keep the subtitle file's own styling (ASS/SSA). Turns off the options below.",
+            control: Switch(
+              value: native,
+              activeThumbColor: AppTheme.accentColor,
+              onChanged: (v) async {
+                await _prefs.setNativeSubtitles(v);
+                setState(() {});
+              },
+            ),
+          ),
+          const Divider(),
+          IgnorePointer(
+            ignoring: native,
+            child: Opacity(
+              opacity: native ? 0.35 : 1.0,
+              child: Column(children: [
           row(
             icon: Icons.font_download_outlined,
             title: "Font",
@@ -443,6 +479,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 await _prefs.setSubtitleBackground(v);
                 setState(() {});
               },
+            ),
+          ),
+          const Divider(),
+          row(
+            icon: Icons.gradient_outlined,
+            title: "Pastel Mode",
+            subtitle: "Soften the text color into a gentler pastel tone",
+            control: Switch(
+              value: pastel,
+              activeThumbColor: AppTheme.accentColor,
+              onChanged: (v) async {
+                await _prefs.setPastelSubtitles(v);
+                setState(() {});
+              },
+            ),
+          ),
+              ]),
             ),
           ),
         ],

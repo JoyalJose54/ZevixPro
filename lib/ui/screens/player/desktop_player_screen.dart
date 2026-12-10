@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/legacy.dart';
 import '../../../models/player_control.dart';
+import '../../../models/subtitle_style.dart';
 import '../../../models/video_item.dart';
 import '../../../services/playback_preferences.dart';
 import '../../widgets/window_title_bar.dart';
@@ -141,6 +142,8 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     _subtitleColor = widget.preferences.subtitleColor;
     _subtitleBackground = widget.preferences.subtitleBackground;
     _subtitlePosition = widget.preferences.subtitlePosition;
+    _useNativeSubtitles = widget.preferences.nativeSubtitles;
+    _pastelMode = widget.preferences.pastelSubtitles;
 
     _currentVideo = widget.video;
     _currentIndex = widget.playlist.indexWhere((v) => v.path == _currentVideo.path);
@@ -248,6 +251,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     await _player.play();
 
     _applyMpvColors();
+    await _autoLoadSubtitle(video);
     _applyMpvSubtitles();
   }
 
@@ -268,11 +272,27 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   void _applyMpvSubtitles() {
     _setMpvProperty('sub-visibility', _subtitlesEnabled ? 'yes' : 'no');
     _setMpvProperty('sub-delay', _subtitleDelay.toStringAsFixed(2));
-    _setMpvProperty('sub-font-size', (_subtitleSize * 0.55).toInt().toString());
-    _setMpvProperty('sub-font', _subtitleFont);
     _setMpvProperty('sub-pos', (100 - _subtitlePosition * 0.2).toInt().toString());
 
-    final hex = '#${_subtitleColor.toARGB32().toRadixString(16).padLeft(8, '0')}';
+    if (_useNativeSubtitles) {
+      // Native: keep the subtitle file's own styling (ASS/SSA) and mpv's
+      // defaults for plain text subs. Zevix's font/size/colour are ignored.
+      _setMpvProperty('sub-ass-override', 'yes');
+      _setMpvProperty('sub-font', 'sans-serif');
+      _setMpvProperty('sub-font-size', '55');
+      _setMpvProperty('sub-color', '#FFFFFFFF');
+      _setMpvProperty('sub-border-style', 'outline-and-shadow');
+      _setMpvProperty('sub-back-color', '#00000000');
+      return;
+    }
+
+    // Custom: force Zevix's style onto every subtitle, including ASS files
+    _setMpvProperty('sub-ass-override', 'force');
+    _setMpvProperty('sub-font-size', (_subtitleSize * 0.55).toInt().toString());
+    _setMpvProperty('sub-font', _subtitleFont);
+
+    final color = _pastelMode ? SubtitleStyleOptions.pastel(_subtitleColor) : _subtitleColor;
+    final hex = '#${color.toARGB32().toRadixString(16).padLeft(8, '0')}';
     _setMpvProperty('sub-color', hex);
     // mpv only draws sub-back-color when the border style is a background box
     if (_subtitleBackground) {
@@ -282,6 +302,41 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
       _setMpvProperty('sub-border-style', 'outline-and-shadow');
       _setMpvProperty('sub-back-color', '#00000000');
     }
+  }
+
+  /// Finds a subtitle file next to the video with the same name,
+  /// e.g. "Movie.srt" or "Movie.en.srt" for "Movie.mkv".
+  File? _findMatchingSubtitle(String videoPath) {
+    try {
+      final dir = Directory(p.dirname(videoPath));
+      final base = p.basenameWithoutExtension(videoPath).toLowerCase();
+      const exts = {'.srt', '.ass', '.ssa', '.vtt', '.sub'};
+      File? best;
+      for (final e in dir.listSync(followLinks: false)) {
+        if (e is! File) continue;
+        final ext = p.extension(e.path).toLowerCase();
+        if (!exts.contains(ext)) continue;
+        final name = p.basenameWithoutExtension(e.path).toLowerCase();
+        if (name == base) return e; // exact match wins
+        if (name.startsWith('$base.')) best ??= e;
+      }
+      return best;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _autoLoadSubtitle(VideoItem video) async {
+    if (!widget.preferences.autoSubtitles) return;
+    final file = _findMatchingSubtitle(video.path);
+    if (file == null) return;
+    final track = SubtitleTrack.uri(file.path, title: p.basename(file.path));
+    await _player.setSubtitleTrack(track);
+    if (!mounted) return;
+    setState(() {
+      _subtitlesEnabled = true;
+      _selectedSubtitle = track;
+    });
   }
 
   void _showHud(IconData icon, String message) {
@@ -834,10 +889,16 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                       useNativeSubtitles: _useNativeSubtitles,
                                       onToggleNativeSubtitles: (val) {
                                         setState(() => _useNativeSubtitles = val);
+                                        widget.preferences.setNativeSubtitles(val);
+                                        _applyMpvSubtitles();
                                         _showHud(Icons.subtitles, val ? "Native subtitles engine" : "Custom subtitle renderer");
                                       },
                                       pastelMode: _pastelMode,
-                                      onTogglePastelMode: (val) => setState(() => _pastelMode = val),
+                                      onTogglePastelMode: (val) {
+                                        setState(() => _pastelMode = val);
+                                        widget.preferences.setPastelSubtitles(val);
+                                        _applyMpvSubtitles();
+                                      },
                                       subtitleDelay: _subtitleDelay,
                                       onSubtitleDelayChanged: (val) {
                                         setState(() => _subtitleDelay = val);

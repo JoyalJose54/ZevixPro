@@ -29,6 +29,9 @@ class PlaybackPreferences {
   static const String _keySubColor = "subtitle_color";
   static const String _keySubBackground = "subtitle_background";
   static const String _keySubPosition = "subtitle_position";
+  static const String _keySubNative = "subtitle_native";
+  static const String _keySubPastel = "subtitle_pastel";
+  static const String _keyAutoSubtitles = "auto_subtitles";
 
   final SharedPreferences _prefs;
 
@@ -194,7 +197,21 @@ class PlaybackPreferences {
   double get subtitlePosition => (_prefs.getDouble(_keySubPosition) ?? SubtitleStyleOptions.defaultPosition).clamp(0.0, 100.0);
   Future<void> setSubtitlePosition(double pos) async => await _prefs.setDouble(_keySubPosition, pos);
 
+  /// Keep the subtitle file's own styling (ASS/SSA) instead of Zevix's style.
+  bool get nativeSubtitles => _prefs.getBool(_keySubNative) ?? false;
+  Future<void> setNativeSubtitles(bool on) async => await _prefs.setBool(_keySubNative, on);
+
+  /// Soften the subtitle colour into a pastel tone.
+  bool get pastelSubtitles => _prefs.getBool(_keySubPastel) ?? false;
+  Future<void> setPastelSubtitles(bool on) async => await _prefs.setBool(_keySubPastel, on);
+
+  /// Load a subtitle file with the same name as the video automatically.
+  bool get autoSubtitles => _prefs.getBool(_keyAutoSubtitles) ?? true;
+  Future<void> setAutoSubtitles(bool on) async => await _prefs.setBool(_keyAutoSubtitles, on);
+
   Future<void> resetSubtitleStyle() async {
+    await _prefs.remove(_keySubNative);
+    await _prefs.remove(_keySubPastel);
     await _prefs.remove(_keySubFont);
     await _prefs.remove(_keySubSize);
     await _prefs.remove(_keySubColor);

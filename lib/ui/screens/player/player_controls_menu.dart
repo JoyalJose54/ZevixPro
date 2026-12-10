@@ -138,6 +138,9 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
   late PlayerMenuPage _currentPage;
   final TextEditingController _subtitleSearchController = TextEditingController();
   String _subtitleSearchQuery = "";
+  bool _showCustomSpeed = false;
+  bool _showColorPicker = false;
+  static const List<double> _speedPresets = [0.25, 0.5, 1.0, 1.5, 2.0];
 
   // Bright Lime Green (#95FF50, RGB: 149, 255, 80)
   static const Color accentLimeGreen = Color(0xFF95FF50);
@@ -207,7 +210,19 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
               child: SingleChildScrollView(
                 physics: const ClampingScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: _buildCurrentPage(),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOutCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(begin: const Offset(0.08, 0), end: Offset.zero).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  layoutBuilder: (current, previous) => current ?? const SizedBox.shrink(),
+                  child: KeyedSubtree(key: ValueKey(_currentPage), child: _buildCurrentPage()),
+                ),
               ),
             ),
           ],
@@ -326,13 +341,15 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
   Widget _buildMainPage() {
     final subName = !widget.subtitlesEnabled
         ? "Off"
-        : (widget.selectedSubtitleTrack.title ??
-            widget.selectedSubtitleTrack.language ??
-            (widget.subtitleTracks.isNotEmpty ? "English" : "Off"));
+        : (widget.selectedSubtitleTrack.id == 'no'
+            ? "Off"
+            : (widget.selectedSubtitleTrack.title ??
+                widget.selectedSubtitleTrack.language?.toUpperCase() ??
+                (widget.selectedSubtitleTrack.id == 'auto' ? "Auto" : "Track ${widget.selectedSubtitleTrack.id}")));
 
     final audioName = widget.selectedAudioTrack.title ??
-        widget.selectedAudioTrack.language ??
-        (widget.audioTracks.isNotEmpty ? "ENGLISH 7.1" : "Stereo");
+        widget.selectedAudioTrack.language?.toUpperCase() ??
+        (widget.selectedAudioTrack.id == 'auto' ? "Auto" : "Track ${widget.selectedAudioTrack.id}");
 
     final qualityText = widget.qualityLabel.isNotEmpty ? widget.qualityLabel : "1080p";
 
@@ -850,6 +867,7 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
         const SizedBox(height: 14),
 
         // Pastel mode
+        _disabledWhenNative(
         Row(
           children: [
             const Expanded(
@@ -864,6 +882,7 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
               onChanged: widget.onTogglePastelMode,
             ),
           ],
+        ),
         ),
 
         const SizedBox(height: 16),
@@ -921,6 +940,10 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
 
         const SizedBox(height: 18),
 
+        _disabledWhenNative(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
         // Font
         const Text(
           "Font",
@@ -1023,7 +1046,34 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
         Row(
           children: [
             for (final c in SubtitleStyleOptions.colors) _buildColorCircle(c),
+            // Custom colour (brush) — opens a hue picker below
+            Builder(builder: (_) {
+              final isCustom = !SubtitleStyleOptions.colors
+                  .any((c) => c.toARGB32() == widget.subtitleColor.toARGB32());
+              return GestureDetector(
+                onTap: () => setState(() => _showColorPicker = !_showColorPicker),
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: isCustom ? widget.subtitleColor : cardBg,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: _showColorPicker ? accentLimeGreen : Colors.white.withValues(alpha: 0.15),
+                    ),
+                  ),
+                  child: Icon(Icons.brush, color: isCustom ? Colors.black : Colors.white70, size: 16),
+                ),
+              );
+            }),
           ],
+        ),
+        if (_showColorPicker) ...[
+          const SizedBox(height: 12),
+          _buildHuePicker(),
+        ],
+            ],
+          ),
         ),
       ],
     );
@@ -1049,6 +1099,66 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Style options do nothing while native subtitles are on, so grey them out.
+  Widget _disabledWhenNative(Widget child) {
+    return IgnorePointer(
+      ignoring: widget.useNativeSubtitles,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 150),
+        opacity: widget.useNativeSubtitles ? 0.35 : 1.0,
+        child: child,
+      ),
+    );
+  }
+
+  // Hue slider (rainbow track) + lightness slider for a custom subtitle colour
+  Widget _buildHuePicker() {
+    final hsl = HSLColor.fromColor(widget.subtitleColor);
+    final hue = hsl.hue;
+    final light = hsl.lightness.clamp(0.4, 0.95);
+    Color colorFor(double h, double l) => HSLColor.fromAHSL(1, h, 1.0, l).toColor();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          height: 10,
+          margin: const EdgeInsets.symmetric(horizontal: 24),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(5),
+            gradient: LinearGradient(
+              colors: [for (var h = 0; h <= 360; h += 60) colorFor(h.toDouble(), 0.6)],
+            ),
+          ),
+        ),
+        SliderTheme(
+          data: _greenSliderTheme(),
+          child: Slider(
+            value: hue,
+            min: 0,
+            max: 360,
+            onChanged: (h) => widget.onSubtitleColorChanged(colorFor(h, light)),
+          ),
+        ),
+        Row(
+          children: [
+            const Text("Lightness", style: TextStyle(color: textGrey, fontSize: 11)),
+            Expanded(
+              child: SliderTheme(
+                data: _greenSliderTheme(),
+                child: Slider(
+                  value: light,
+                  min: 0.4,
+                  max: 0.95,
+                  onChanged: (l) => widget.onSubtitleColorChanged(colorFor(hue, l)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1142,13 +1252,13 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
         ),
         const SizedBox(height: 2),
         const Text(
-          "Double-click center to customize",
+          "Double-click a speed to customize",
           style: TextStyle(color: textGrey, fontSize: 11),
         ),
         const SizedBox(height: 8),
         Row(
-          children: [0.25, 0.5, 1.0, 1.5, 2.0].map((s) {
-            final isSel = (widget.playbackSpeed - s).abs() < 0.05;
+          children: _speedPresets.map((s) {
+            final isSel = (widget.playbackSpeed - s).abs() < 0.01;
             return Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2.5),
@@ -1156,11 +1266,45 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
                   label: "${s}x",
                   isSelected: isSel,
                   onTap: () => widget.onSpeedChanged(s),
+                  onDoubleTap: () {
+                    widget.onSpeedChanged(s);
+                    setState(() => _showCustomSpeed = !_showCustomSpeed);
+                  },
                 ),
               ),
             );
           }).toList(),
         ),
+        if (_showCustomSpeed || !_speedPresets.any((s) => (widget.playbackSpeed - s).abs() < 0.01)) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Text("Custom", style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text(
+                "${widget.playbackSpeed.toStringAsFixed(2)}x",
+                style: const TextStyle(color: accentLimeGreen, fontSize: 13, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: _greenSliderTheme(),
+            child: Slider(
+              value: widget.playbackSpeed.clamp(0.25, 4.0),
+              min: 0.25,
+              max: 4.0,
+              divisions: 75, // 0.05x steps
+              onChanged: (v) => widget.onSpeedChanged(double.parse(v.toStringAsFixed(2))),
+            ),
+          ),
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text("0.25x", style: TextStyle(color: textGrey, fontSize: 10)),
+              Text("4x", style: TextStyle(color: textGrey, fontSize: 10)),
+            ],
+          ),
+        ],
 
         const SizedBox(height: 18),
 
@@ -1258,7 +1402,12 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
         _buildListTile(
           icon: Icons.tune,
           title: "Modify colors",
-          trailingText: "On",
+          trailingText: (widget.brightness != 100.0 ||
+                  widget.contrast != 100.0 ||
+                  widget.saturation != 100.0 ||
+                  widget.hue != 0.0)
+              ? "On"
+              : "Off",
           onTap: () => _navigateTo(PlayerMenuPage.modifyColors),
         ),
       ],
@@ -1435,11 +1584,13 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
     required String label,
     required bool isSelected,
     required VoidCallback onTap,
+    VoidCallback? onDoubleTap,
   }) {
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
+        onDoubleTap: onDoubleTap,
         borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 9),
