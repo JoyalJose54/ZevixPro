@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/legacy.dart';
+import '../../../models/player_control.dart';
 import '../../../models/video_item.dart';
 import '../../../services/playback_preferences.dart';
 import '../../widgets/window_title_bar.dart';
@@ -105,6 +106,10 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   bool _isDraggingSeek = false;
   double _dragSeekPercent = 0.0;
 
+  // User-customisable control bar & seek time (from Settings)
+  late PlayerControlLayout _controlLayout;
+  late int _seekSeconds;
+
   // Focus node for keyboard shortcuts
   final FocusNode _focusNode = FocusNode();
 
@@ -128,6 +133,9 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   void initState() {
     super.initState();
     windowManager.addListener(this);
+
+    _controlLayout = widget.preferences.controlLayout;
+    _seekSeconds = widget.preferences.seekSeconds;
 
     _currentVideo = widget.video;
     _currentIndex = widget.playlist.indexWhere((v) => v.path == _currentVideo.path);
@@ -547,10 +555,10 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
       _togglePlayPause();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.keyL) {
-      _seekRelative(isShift ? 10 : 5);
+      _seekRelative(isShift ? _seekSeconds * 2 : _seekSeconds);
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.keyJ) {
-      _seekRelative(isShift ? -10 : -5);
+      _seekRelative(isShift ? -_seekSeconds * 2 : -_seekSeconds);
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowUp) {
       _adjustVolume(5);
@@ -719,6 +727,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                     right: 16,
                                     child: RepaintBoundary(
                                       child: PlayerControlsMenu(
+                                        key: ValueKey(_menuPage),
                                         player: _player,
                                       initialPage: _menuPage,
                                       qualityLabel: _qualityLabel,
@@ -1091,149 +1100,15 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
           const SizedBox(height: 4),
 
-          // 2. Control Buttons Row with Dynamic End-Time Display
+          // 2. Control Buttons Row — built from the user's saved layout
+          //    (Settings → Player Controls → Customize)
           Row(
             children: [
-              // Play / Pause Button (White solid icon)
-              IconButton(
-                icon: Icon(
-                  _isPlaying ? Icons.pause : Icons.play_arrow,
-                  color: Colors.white,
-                  size: 28,
-                ),
-                tooltip: "Play / Pause (Space)",
-                onPressed: _togglePlayPause,
-              ),
-
-              // Replay 10s Button
-              IconButton(
-                icon: const Icon(Icons.replay_10, color: Colors.white, size: 23),
-                tooltip: "Rewind 10s (Left Arrow)",
-                onPressed: () => _seekRelative(-10),
-              ),
-
-              // Forward 10s Button
-              IconButton(
-                icon: const Icon(Icons.forward_10, color: Colors.white, size: 23),
-                tooltip: "Forward 10s (Right Arrow)",
-                onPressed: () => _seekRelative(10),
-              ),
-
-              const SizedBox(width: 4),
-
-              // Volume Button & Sleek Slider
-              IconButton(
-                icon: Icon(
-                  _isMuted || _volume == 0
-                      ? Icons.volume_off
-                      : (_volume < 50 ? Icons.volume_down : Icons.volume_up),
-                  color: Colors.white,
-                  size: 22,
-                ),
-                tooltip: "Mute / Unmute (M)",
-                onPressed: _toggleMute,
-              ),
-              SizedBox(
-                width: 76,
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 3,
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                  ),
-                  child: Slider(
-                    value: _isMuted ? 0 : _volume.clamp(0.0, 100.0),
-                    min: 0,
-                    max: 100,
-                    activeColor: accentLimeGreen,
-                    inactiveColor: Colors.white24,
-                    onChanged: (val) {
-                      setState(() {
-                        _volume = val;
-                        _isMuted = false;
-                      });
-                      final boosted = (_volume * (_volumeBoost / 100.0)).clamp(0.0, 600.0);
-                      _player.setVolume(boosted);
-                    },
-                  ),
-                ),
-              ),
-
-              const SizedBox(width: 10),
-
-              // Duration & Dynamic End-Time Indicator (Matches User Request)
-              InkWell(
-                onTap: () {
-                  setState(() => _showRemainingTime = !_showRemainingTime);
-                },
-                borderRadius: BorderRadius.circular(4),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text(
-                    _showRemainingTime ? "$posText / -$remText" : "$posText / $durText",
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-
-              // End of Show Badge (Automatically adjusts to show length & speed!)
-              if (_duration.inSeconds > 0 && endTimeStr.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Tooltip(
-                  message: "Estimated end time of show (calculated with current playback speed)",
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 0.8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.schedule, size: 12, color: accentLimeGreen),
-                        const SizedBox(width: 4),
-                        Text(
-                          "Ends at $endTimeStr",
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-
+              for (final c in _controlLayout.left)
+                ..._buildControl(c, posText, durText, remText, endTimeStr),
               const Spacer(),
-
-              // Settings Gear Button (Opens/Toggles main floating options drawer)
-              IconButton(
-                icon: Icon(
-                  Icons.settings,
-                  color: _isMenuOpen ? accentLimeGreen : Colors.white,
-                  size: 21,
-                ),
-                tooltip: "Playback Settings",
-                onPressed: () => _toggleMenu(PlayerMenuPage.main),
-              ),
-
-              // Fullscreen Toggle Button (Corners expand icon)
-              IconButton(
-                icon: Icon(
-                  _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                  color: Colors.white,
-                  size: 24,
-                ),
-                tooltip: "Fullscreen (F)",
-                onPressed: _toggleFullscreen,
-              ),
+              for (final c in _controlLayout.right)
+                ..._buildControl(c, posText, durText, remText, endTimeStr),
             ],
           ),
         ],
@@ -1241,5 +1116,228 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     );
       },
     );
+  }
+
+  IconData get _rewindIcon {
+    switch (_seekSeconds) {
+      case 5:
+        return Icons.replay_5;
+      case 30:
+        return Icons.replay_30;
+      default:
+        return Icons.replay_10;
+    }
+  }
+
+  IconData get _forwardIcon {
+    switch (_seekSeconds) {
+      case 5:
+        return Icons.forward_5;
+      case 30:
+        return Icons.forward_30;
+      default:
+        return Icons.forward_10;
+    }
+  }
+
+  Widget _barButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    double size = 22,
+    bool active = false,
+  }) {
+    return IconButton(
+      icon: Icon(icon, color: active ? accentLimeGreen : Colors.white, size: size),
+      tooltip: tooltip,
+      onPressed: onPressed,
+    );
+  }
+
+  /// Returns the widget(s) for one control in the bottom bar.
+  List<Widget> _buildControl(
+    PlayerControl control,
+    String posText,
+    String durText,
+    String remText,
+    String endTimeStr,
+  ) {
+    switch (control) {
+      case PlayerControl.playPause:
+        return [
+          _barButton(
+            icon: _isPlaying ? Icons.pause : Icons.play_arrow,
+            tooltip: "Play / Pause (Space)",
+            onPressed: _togglePlayPause,
+            size: 28,
+          ),
+        ];
+      case PlayerControl.previous:
+        return [_barButton(icon: Icons.skip_previous, tooltip: "Previous (P)", onPressed: _playPrevious, size: 24)];
+      case PlayerControl.next:
+        return [_barButton(icon: Icons.skip_next, tooltip: "Next (N)", onPressed: _playNext, size: 24)];
+      case PlayerControl.rewind:
+        return [
+          _barButton(
+            icon: _rewindIcon,
+            tooltip: "Rewind ${_seekSeconds}s (Left Arrow)",
+            onPressed: () => _seekRelative(-_seekSeconds),
+            size: 23,
+          ),
+        ];
+      case PlayerControl.forward:
+        return [
+          _barButton(
+            icon: _forwardIcon,
+            tooltip: "Forward ${_seekSeconds}s (Right Arrow)",
+            onPressed: () => _seekRelative(_seekSeconds),
+            size: 23,
+          ),
+        ];
+      case PlayerControl.volume:
+        return [
+          const SizedBox(width: 4),
+          _barButton(
+            icon: _isMuted || _volume == 0
+                ? Icons.volume_off
+                : (_volume < 50 ? Icons.volume_down : Icons.volume_up),
+            tooltip: "Mute / Unmute (M)",
+            onPressed: _toggleMute,
+          ),
+          SizedBox(
+            width: 76,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+              ),
+              child: Slider(
+                value: _isMuted ? 0 : _volume.clamp(0.0, 100.0),
+                min: 0,
+                max: 100,
+                activeColor: accentLimeGreen,
+                inactiveColor: Colors.white24,
+                onChanged: (val) {
+                  setState(() {
+                    _volume = val;
+                    _isMuted = false;
+                  });
+                  final boosted = (_volume * (_volumeBoost / 100.0)).clamp(0.0, 600.0);
+                  _player.setVolume(boosted);
+                },
+              ),
+            ),
+          ),
+        ];
+      case PlayerControl.time:
+        return [
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: () => setState(() => _showRemainingTime = !_showRemainingTime),
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Text(
+                _showRemainingTime ? "$posText / -$remText" : "$posText / $durText",
+                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ),
+        ];
+      case PlayerControl.endTime:
+        if (_duration.inSeconds <= 0 || endTimeStr.isEmpty) return const [];
+        return [
+          const SizedBox(width: 8),
+          Tooltip(
+            message: "Estimated end time of show (calculated with current playback speed)",
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 0.8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.schedule, size: 12, color: accentLimeGreen),
+                  const SizedBox(width: 4),
+                  Text(
+                    "Ends at $endTimeStr",
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ];
+      case PlayerControl.subtitles:
+        return [
+          _barButton(
+            icon: Icons.subtitles_outlined,
+            tooltip: "Subtitles",
+            onPressed: () => _toggleMenu(PlayerMenuPage.subtitles),
+            active: _isMenuOpen && _menuPage == PlayerMenuPage.subtitles,
+          ),
+        ];
+      case PlayerControl.audioTrack:
+        return [
+          _barButton(
+            icon: Icons.audiotrack_outlined,
+            tooltip: "Audio track",
+            onPressed: () => _toggleMenu(PlayerMenuPage.audio),
+            active: _isMenuOpen && _menuPage == PlayerMenuPage.audio,
+          ),
+        ];
+      case PlayerControl.speed:
+        return [
+          _barButton(
+            icon: Icons.speed,
+            tooltip: "Speed (${_playbackSpeed}x)",
+            onPressed: () => _toggleMenu(PlayerMenuPage.playback),
+            active: _isMenuOpen && _menuPage == PlayerMenuPage.playback,
+          ),
+        ];
+      case PlayerControl.aspectRatio:
+        return [_barButton(icon: Icons.aspect_ratio, tooltip: "Aspect ratio (B)", onPressed: _cycleAspectRatio, size: 21)];
+      case PlayerControl.screenshot:
+        return [_barButton(icon: Icons.camera_alt_outlined, tooltip: "Screenshot (S)", onPressed: _takeScreenshot, size: 21)];
+      case PlayerControl.sleepTimer:
+        return [
+          _barButton(
+            icon: Icons.bedtime_outlined,
+            tooltip: "Sleep timer",
+            onPressed: () => _toggleMenu(PlayerMenuPage.sleepTimer),
+            active: (_isMenuOpen && _menuPage == PlayerMenuPage.sleepTimer) ||
+                _sleepMinutesRemaining > 0 ||
+                _sleepAtEndOfShow,
+            size: 21,
+          ),
+        ];
+      case PlayerControl.settings:
+        return [
+          _barButton(
+            icon: Icons.settings,
+            tooltip: "Playback Settings",
+            onPressed: () => _toggleMenu(PlayerMenuPage.main),
+            active: _isMenuOpen && _menuPage == PlayerMenuPage.main,
+            size: 21,
+          ),
+        ];
+      case PlayerControl.fullscreen:
+        return [
+          _barButton(
+            icon: _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+            tooltip: "Fullscreen (F)",
+            onPressed: _toggleFullscreen,
+            size: 24,
+          ),
+        ];
+    }
   }
 }

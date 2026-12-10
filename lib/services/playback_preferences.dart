@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/player_control.dart';
 
 class PlaybackPreferences {
   static const String _keyResumePrefix = "resume_pos_";
@@ -18,6 +19,9 @@ class PlaybackPreferences {
   static const String _keyAutoPlayNext = "auto_play_next";
   static const String _keyNightMode = "night_mode";
   static const String _keyPlayerVolume = "player_volume";
+  static const String _keyControlsLeft = "player_controls_left";
+  static const String _keyControlsRight = "player_controls_right";
+  static const String _keySeekSeconds = "seek_seconds";
 
   final SharedPreferences _prefs;
 
@@ -135,5 +139,34 @@ class PlaybackPreferences {
 
   double get playerVolume => _prefs.getDouble(_keyPlayerVolume) ?? 100.0;
   Future<void> setPlayerVolume(double volume) async => await _prefs.setDouble(_keyPlayerVolume, volume);
-}
 
+  // Seek time for rewind/forward buttons and arrow keys (5, 10 or 30 seconds)
+  static const List<int> seekOptions = [5, 10, 30];
+  int get seekSeconds {
+    final v = _prefs.getInt(_keySeekSeconds) ?? 10;
+    return seekOptions.contains(v) ? v : 10;
+  }
+  Future<void> setSeekSeconds(int seconds) async => await _prefs.setInt(_keySeekSeconds, seconds);
+
+  // Player control bar layout (which buttons show, and in what order)
+  PlayerControlLayout get controlLayout {
+    final left = _prefs.getStringList(_keyControlsLeft);
+    final right = _prefs.getStringList(_keyControlsRight);
+    if (left == null && right == null) return PlayerControlLayout.defaults;
+    return PlayerControlLayout(
+      left: PlayerControlLayout.parse(left),
+      right: PlayerControlLayout.parse(right),
+    ).normalized();
+  }
+
+  Future<void> setControlLayout(PlayerControlLayout layout) async {
+    final n = layout.normalized();
+    await _prefs.setStringList(_keyControlsLeft, n.left.map((c) => c.name).toList());
+    await _prefs.setStringList(_keyControlsRight, n.right.map((c) => c.name).toList());
+  }
+
+  Future<void> resetControlLayout() async {
+    await _prefs.remove(_keyControlsLeft);
+    await _prefs.remove(_keyControlsRight);
+  }
+}

@@ -5,6 +5,7 @@ import '../../providers/media_provider.dart';
 import '../../services/playback_preferences.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/equalizer_dialog.dart';
+import 'player_controls_settings_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -96,6 +97,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: (val) {
                   setState(() => _prefs.setAutoPlayNext(val));
                 },
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.tune, color: Colors.white70),
+                title: const Text("Player Controls", style: TextStyle(color: Colors.white)),
+                subtitle: const Text("Rearrange the player's buttons, or take the ones you don't use off it",
+                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                trailing: OutlinedButton.icon(
+                  icon: const Icon(Icons.chevron_right, size: 18),
+                  label: const Text("Customize"),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: AppTheme.dividerLine),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => PlayerControlsSettingsScreen(preferences: _prefs),
+                    ));
+                  },
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.fast_forward_outlined, color: Colors.white70),
+                title: const Text("Seek Time", style: TextStyle(color: Colors.white)),
+                subtitle: const Text("How far the rewind/forward buttons and arrow keys skip (Shift doubles it)",
+                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                trailing: DropdownButton<int>(
+                  value: _prefs.seekSeconds,
+                  dropdownColor: AppTheme.bgPopup,
+                  underline: const SizedBox.shrink(),
+                  borderRadius: BorderRadius.circular(12),
+                  items: [
+                    for (final s in PlaybackPreferences.seekOptions)
+                      DropdownMenuItem(value: s, child: Text("$s seconds", style: const TextStyle(color: Colors.white))),
+                  ],
+                  onChanged: (val) async {
+                    if (val == null) return;
+                    await _prefs.setSeekSeconds(val);
+                    setState(() {});
+                  },
+                ),
               ),
             ],
           ),
