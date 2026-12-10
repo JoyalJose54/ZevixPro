@@ -190,6 +190,30 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
+            <!-- Bookmark (save / jump to positions) -->
+            <LinearLayout
+                android:id="@+id/menu_bookmark"
+                android:layout_width="0dp"
+                android:layout_height="80dp"
+                android:layout_columnWeight="1"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:src="@drawable/ic_menu_bookmark" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Bookmark"
+                    android:textColor="@color/white"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
             <!-- 8. Favorites -->
             <LinearLayout
                 android:id="@+id/menu_favorite"

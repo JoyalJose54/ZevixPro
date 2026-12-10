@@ -111,6 +111,21 @@
         app:drawableStartCompat="@drawable/ic_menu_delete"
         app:drawableTint="@color/white" />
 
+    <!-- Hide from Scan List -->
+    <TextView
+        android:id="@+id/action_hide_folder"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:background="?attr/selectableItemBackground"
+        android:drawablePadding="16dp"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="20dp"
+        android:text="Hide from Scan List"
+        android:textColor="#ffffff"
+        android:textSize="15sp"
+        app:drawableStartCompat="@drawable/ic_menu_hide"
+        app:drawableTint="@color/white" />
+
     <!-- 6. Share -->
     <TextView
         android:id="@+id/action_share"

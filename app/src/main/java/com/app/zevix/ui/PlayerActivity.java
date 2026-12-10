@@ -205,7 +205,26 @@ public class PlayerActivity extends AppCompatActivity {
     private volatile long latestThumbTargetTimeMs = -1;
     private long lastThumbRequestTime = 0;
     private final java.util.concurrent.ExecutorService thumbExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
-    private final LruCache<Long, Bitmap> thumbCache = new LruCache<>(50);
+    // Seek-preview frames, limited by size (6 MB) rather than count so it can never hold
+    // dozens of full-resolution frames.
+    private final LruCache<Long, Bitmap> thumbCache = new LruCache<Long, Bitmap>(6 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(Long key, Bitmap value) {
+            return value.getAllocationByteCount();
+        }
+    };
+
+    // The seek-preview retriever runs its own video decoder; free it shortly after scrubbing stops.
+    private final Handler thumbReleaseHandler = new Handler(Looper.getMainLooper());
+    private final Runnable releaseThumbRetriever = () -> thumbExecutor.execute(() -> {
+        synchronized (PlayerActivity.this) {
+            if (thumbRetriever != null) {
+                try { thumbRetriever.release(); } catch (Exception ignored) {}
+                thumbRetriever = null;
+                currentRetrieverVideoKey = null;
+            }
+        }
+    });
     private long lastSavedPosition = 0;
 
     private View appVideoVolumeBox;
@@ -306,6 +325,9 @@ public class PlayerActivity extends AppCompatActivity {
         setContentView(R.layout.activity_player);
 
         preferences = new PlaybackPreferences(this);
+        hideSystemBars(); // re-apply now that the status-bar setting can be read
+        applyOrientationSetting();
+        isBackgroundPlayEnabled = preferences.isRememberBackgroundPlay() && preferences.getSavedBackgroundPlay();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
         initViews();
@@ -318,7 +340,37 @@ public class PlayerActivity extends AppCompatActivity {
         currentAspectRatioMode = preferences.getAspectRatio();
         applyAspectRatio(currentAspectRatioMode);
         nightModeMask.setVisibility(preferences.isNightMode() ? View.VISIBLE : View.GONE);
+        if (preferences.isRememberSpeed()) {
+            setPlayerSpeed(preferences.getSavedSpeed());
+        }
         showControls();
+    }
+
+    /** Settings → Screen orientation (0 = system auto-rotate, 3 = handled per video). */
+    private void applyOrientationSetting() {
+        switch (preferences.getScreenOrientation()) {
+            case 1:
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                break;
+            case 2:
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private long lastOrientedVideoId = Long.MIN_VALUE;
+
+    /** "Match video shape": landscape for wide videos, portrait for tall ones (once per video). */
+    private void matchOrientationToVideo(int width, int height) {
+        if (preferences.getScreenOrientation() != 3 || width <= 0 || height <= 0 || currentVideo == null) return;
+        long key = currentVideo.getId() ^ currentVideo.getPath().hashCode();
+        if (key == lastOrientedVideoId) return;
+        lastOrientedVideoId = key;
+        setRequestedOrientation(width >= height
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
     }
 
     @Override
@@ -332,7 +384,13 @@ public class PlayerActivity extends AppCompatActivity {
     private void hideSystemBars() {
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
-            controller.hide(WindowInsetsCompat.Type.systemBars());
+            if (preferences != null && preferences.isShowStatusBar()) {
+                // Settings → Show status bar during playback
+                controller.show(WindowInsetsCompat.Type.statusBars());
+                controller.hide(WindowInsetsCompat.Type.navigationBars());
+            } else {
+                controller.hide(WindowInsetsCompat.Type.systemBars());
+            }
             controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
     }
@@ -476,7 +534,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Restore remembered brightness level
         float savedBrightness = preferences.getPlayerBrightness();
-        if (savedBrightness >= 0) {
+        if (savedBrightness >= 0 && preferences.isRememberBrightness()) {
             setBrightnessLevel(savedBrightness, false);
         }
 
@@ -551,8 +609,27 @@ public class PlayerActivity extends AppCompatActivity {
             });
         }
 
-        player = new ExoPlayer.Builder(this, renderersFactory).build();
+        // ExoPlayer's default buffer is tuned for streaming (up to 50 s and ~140 MB of video).
+        // Videos here are local files that read instantly, so a short buffer is enough.
+        androidx.media3.exoplayer.DefaultLoadControl loadControl = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(5000, 15000, 1000, 2000)
+                .setTargetBufferBytes(32 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build();
+
+        player = new ExoPlayer.Builder(this, renderersFactory)
+                .setLoadControl(loadControl)
+                .build();
         playerView.setPlayer(player);
+
+        // Settings → preferred audio / subtitle language and "Enable subtitles"
+        androidx.media3.common.TrackSelectionParameters.Builder tsp = player.getTrackSelectionParameters().buildUpon();
+        String audioLang = preferences.getPreferredAudioLanguage();
+        String subLang = preferences.getPreferredSubtitleLanguage();
+        if (!audioLang.isEmpty()) tsp.setPreferredAudioLanguage(audioLang);
+        if (!subLang.isEmpty()) tsp.setPreferredTextLanguage(subLang);
+        tsp.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, !preferences.isSubtitleEnabled());
+        player.setTrackSelectionParameters(tsp.build());
 
         androidx.media3.common.AudioAttributes audioAttributes = new androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(androidx.media3.common.C.USAGE_MEDIA)
@@ -568,6 +645,9 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onVideoSizeChanged(@NonNull androidx.media3.common.VideoSize videoSize) {
                 applyAspectRatio(currentAspectRatioMode);
+                int w = Math.round(videoSize.width * videoSize.pixelWidthHeightRatio);
+                boolean rotated = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270;
+                matchOrientationToVideo(rotated ? videoSize.height : w, rotated ? w : videoSize.height);
             }
 
             @Override
@@ -587,6 +667,10 @@ public class PlayerActivity extends AppCompatActivity {
                     } else if (currentRepeatMode == Player.REPEAT_MODE_ONE) {
                         player.seekTo(0);
                         player.play();
+                    } else if (!preferences.isAutoPlayNext()) {
+                        // Settings → Auto play next is off: stop at the end
+                        player.pause();
+                        showControls();
                     } else {
                         playNextVideo();
                     }
@@ -634,6 +718,7 @@ public class PlayerActivity extends AppCompatActivity {
             long currentPos = player.getCurrentPosition();
             boolean isPlaying = player.isPlaying();
             player.release();
+            skipResumePrompt = true;
             initPlayer();
             player.seekTo(currentPos);
             if (isPlaying) {
@@ -679,15 +764,36 @@ public class PlayerActivity extends AppCompatActivity {
         MediaItem mediaItem = MediaItem.fromUri(currentVideo.getUri());
         player.setMediaItem(mediaItem);
 
+        externalSubtitle = null;
         long savedPos = preferences.getSavedPosition(currentVideo.getPath(), currentVideo.getId());
-        if (savedPos > 0 && (currentVideo.getDuration() <= 0 || savedPos < currentVideo.getDuration() - 2000)) {
+        boolean canResume = savedPos > 3000 && (currentVideo.getDuration() <= 0 || savedPos < currentVideo.getDuration() - 2000);
+        int resumeMode = preferences.getResumeMode();
+
+        if (canResume && resumeMode == PlaybackPreferences.RESUME_ALWAYS) {
             player.seekTo(savedPos);
         } else {
             player.seekTo(0);
         }
 
         player.prepare();
-        player.play();
+        boolean skipPrompt = skipResumePrompt;
+        skipResumePrompt = false;
+        if (canResume && resumeMode == PlaybackPreferences.RESUME_ASK && !skipPrompt) {
+            // Settings → Resume: Ask every time
+            player.pause();
+            new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
+                    .setTitle("Resume playback?")
+                    .setMessage("Continue from " + FormatUtils.formatDuration(savedPos) + "?")
+                    .setPositiveButton("Resume", (d, w) -> {
+                        player.seekTo(savedPos);
+                        player.play();
+                    })
+                    .setNegativeButton("Start over", (d, w) -> player.play())
+                    .setOnCancelListener(d -> player.play())
+                    .show();
+        } else {
+            player.play();
+        }
     }
 
     private void initEqualizer() {
@@ -783,13 +889,13 @@ public class PlayerActivity extends AppCompatActivity {
         // Fast Rewind 10s & Forward 10s
         videoFb10.setOnClickListener(v -> {
             if (player != null) {
-                long target = Math.max(0, player.getCurrentPosition() - 10000);
+                long target = Math.max(0, player.getCurrentPosition() - seekIntervalMs());
                 player.seekTo(target);
             }
         });
         videoFf10.setOnClickListener(v -> {
             if (player != null) {
-                long target = Math.min(player.getDuration(), player.getCurrentPosition() + 10000);
+                long target = Math.min(player.getDuration(), player.getCurrentPosition() + seekIntervalMs());
                 player.seekTo(target);
             }
         });
@@ -1188,8 +1294,13 @@ public class PlayerActivity extends AppCompatActivity {
         Toast.makeText(this, isMuted ? "Muted" : "Unmuted", Toast.LENGTH_SHORT).show();
     }
 
+    private long seekIntervalMs() {
+        return preferences.getSeekIntervalSec() * 1000L;
+    }
+
     private void toggleBackgroundPlay() {
         isBackgroundPlayEnabled = !isBackgroundPlayEnabled;
+        preferences.setSavedBackgroundPlay(isBackgroundPlayEnabled);
         Toast.makeText(this, "Background play " + (isBackgroundPlayEnabled ? "enabled" : "disabled"), Toast.LENGTH_SHORT).show();
     }
 
@@ -1362,6 +1473,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void setPlayerSpeed(float speed) {
         currentSpeed = speed;
+        if (preferences != null) preferences.setSavedSpeed(speed);
         if (player != null) {
             player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
         }
@@ -1491,11 +1603,56 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
+    private MediaItem.SubtitleConfiguration externalSubtitle;
+    private boolean skipResumePrompt = false;
+
+    /** Attach a subtitle file (.srt/.vtt/.ass/.ssa/.ttml) to the current video and keep playing. */
     private void loadExternalSubtitle(Uri uri) {
+        if (player == null || currentVideo == null) return;
         try {
-            subtitleText.setVisibility(View.VISIBLE);
-            subtitleText.setText("Subtitle active: " + (uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "custom.srt"));
-            Toast.makeText(this, "Subtitle loaded", Toast.LENGTH_SHORT).show();
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+
+            String name = null;
+            try (android.database.Cursor c = getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst()) name = c.getString(0);
+            } catch (Exception ignored) {}
+            if (name == null) name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "subtitle";
+            String lower = name.toLowerCase(java.util.Locale.US);
+
+            String mime;
+            if (lower.endsWith(".vtt")) mime = androidx.media3.common.MimeTypes.TEXT_VTT;
+            else if (lower.endsWith(".ass") || lower.endsWith(".ssa")) mime = androidx.media3.common.MimeTypes.TEXT_SSA;
+            else if (lower.endsWith(".ttml") || lower.endsWith(".xml") || lower.endsWith(".dfxp")) mime = androidx.media3.common.MimeTypes.APPLICATION_TTML;
+            else if (lower.endsWith(".srt")) mime = androidx.media3.common.MimeTypes.APPLICATION_SUBRIP;
+            else {
+                Toast.makeText(this, "Unsupported subtitle file", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            externalSubtitle = new MediaItem.SubtitleConfiguration.Builder(uri)
+                    .setMimeType(mime)
+                    .setLabel(name)
+                    .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
+                    .build();
+
+            long pos = player.getCurrentPosition();
+            boolean wasPlaying = player.getPlayWhenReady();
+            MediaItem item = new MediaItem.Builder()
+                    .setUri(currentVideo.getUri())
+                    .setSubtitleConfigurations(java.util.Collections.singletonList(externalSubtitle))
+                    .build();
+            player.setMediaItem(item, pos);
+            preferences.setSubtitleEnabled(true);
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                    .build());
+            player.prepare();
+            player.setPlayWhenReady(wasPlaying);
+            subtitleText.setVisibility(View.GONE);
+            Toast.makeText(this, "Subtitle loaded: " + name, Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(this, "Failed to load subtitle", Toast.LENGTH_SHORT).show();
         }
@@ -1765,6 +1922,11 @@ public class PlayerActivity extends AppCompatActivity {
         sheetView.findViewById(R.id.menu_properties).setOnClickListener(v -> {
             dismissPlayerSheetDialog(dialog, sheetView);
             showVideoPropertiesDialog();
+        });
+
+        sheetView.findViewById(R.id.menu_bookmark).setOnClickListener(v -> {
+            dismissPlayerSheetDialog(dialog, sheetView);
+            showBookmarksSheet();
         });
 
         // Favorites
@@ -2137,6 +2299,128 @@ public class PlayerActivity extends AppCompatActivity {
                     }
                 })
                 .show();
+    }
+
+    // ------------------------------------------------------------------
+    // Bookmarks: save positions in the current video and jump back to them
+    // ------------------------------------------------------------------
+
+    private void showBookmarksSheet() {
+        if (currentVideo == null || player == null) return;
+        View sheetView = getLayoutInflater().inflate(R.layout.dialog_player_bookmarks, null);
+        Dialog dialog = createPlayerSheetDialog(sheetView);
+        LinearLayout list = sheetView.findViewById(R.id.bookmark_list);
+        TextView tvEmpty = sheetView.findViewById(R.id.tv_empty);
+        TextView tvClear = sheetView.findViewById(R.id.tv_clear_all);
+        String path = currentVideo.getPath();
+
+        Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            list.removeAllViews();
+            List<String[]> marks = preferences.getBookmarks(path);
+            tvEmpty.setVisibility(marks.isEmpty() ? View.VISIBLE : View.GONE);
+            tvClear.setVisibility(marks.isEmpty() ? View.GONE : View.VISIBLE);
+            float d = getResources().getDisplayMetrics().density;
+            for (int i = 0; i < marks.size(); i++) {
+                final int index = i;
+                final long posMs = parseLongSafe(marks.get(i)[0]);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(0, (int) (10 * d), 0, (int) (10 * d));
+                TypedValue tv = new TypedValue();
+                getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
+                row.setBackgroundResource(tv.resourceId);
+
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                TextView name = new TextView(this);
+                name.setText(marks.get(i)[1]);
+                name.setTextColor(Color.WHITE);
+                name.setTextSize(15);
+                TextView time = new TextView(this);
+                time.setText(FormatUtils.formatDuration(posMs));
+                time.setTextColor(getResources().getColor(R.color.accent_color, getTheme()));
+                time.setTextSize(12);
+                texts.addView(name);
+                texts.addView(time);
+                row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                ImageView more = new ImageView(this);
+                more.setImageResource(R.drawable.ic_more);
+                more.setPadding((int) (8 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
+                row.addView(more, new LinearLayout.LayoutParams((int) (40 * d), (int) (40 * d)));
+
+                row.setOnClickListener(v -> {
+                    player.seekTo(posMs);
+                    player.play();
+                    dismissPlayerSheetDialog(dialog, sheetView);
+                });
+                more.setOnClickListener(v -> {
+                    android.widget.PopupMenu pm = new android.widget.PopupMenu(this, more);
+                    pm.getMenu().add(0, 1, 0, "Rename");
+                    pm.getMenu().add(0, 2, 1, "Delete");
+                    pm.setOnMenuItemClickListener(item -> {
+                        List<String[]> cur = preferences.getBookmarks(path);
+                        if (index >= cur.size()) return true;
+                        if (item.getItemId() == 1) {
+                            android.widget.EditText input = new android.widget.EditText(this);
+                            input.setText(cur.get(index)[1]);
+                            input.setSelectAllOnFocus(true);
+                            new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
+                                    .setTitle("Rename bookmark")
+                                    .setView(input)
+                                    .setPositiveButton("OK", (dd, w) -> {
+                                        String n = input.getText().toString().trim();
+                                        if (!n.isEmpty()) {
+                                            cur.get(index)[1] = n;
+                                            preferences.setBookmarks(path, cur);
+                                            refresh[0].run();
+                                        }
+                                    })
+                                    .setNegativeButton("Cancel", null)
+                                    .show();
+                        } else {
+                            cur.remove(index);
+                            preferences.setBookmarks(path, cur);
+                            refresh[0].run();
+                        }
+                        return true;
+                    });
+                    pm.show();
+                });
+                list.addView(row);
+            }
+        };
+        refresh[0].run();
+
+        sheetView.findViewById(R.id.iv_back).setOnClickListener(v -> dismissPlayerSheetDialog(dialog, sheetView));
+        tvClear.setOnClickListener(v -> new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
+                .setTitle("Clear all bookmarks?")
+                .setMessage("All bookmarks for this video will be removed.")
+                .setPositiveButton("Clear", (d, w) -> {
+                    preferences.setBookmarks(path, new ArrayList<>());
+                    refresh[0].run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show());
+        sheetView.findViewById(R.id.tv_add_mark).setOnClickListener(v -> {
+            long pos = player.getCurrentPosition();
+            List<String[]> cur = preferences.getBookmarks(path);
+            cur.add(new String[]{String.valueOf(pos), "Bookmark at " + FormatUtils.formatDuration(pos)});
+            // keep them in time order
+            java.util.Collections.sort(cur, (x, y) -> Long.compare(parseLongSafe(x[0]), parseLongSafe(y[0])));
+            preferences.setBookmarks(path, cur);
+            refresh[0].run();
+            Toast.makeText(this, "Bookmark added", Toast.LENGTH_SHORT).show();
+        });
+
+        dialog.show();
+    }
+
+    private static long parseLongSafe(String v) {
+        try { return Long.parseLong(v); } catch (Exception e) { return 0; }
     }
 
     private void showVideoPropertiesDialog() {
@@ -2577,23 +2861,25 @@ public class PlayerActivity extends AppCompatActivity {
                 if (isLocked || isHorizontalScrubbing || player == null) return false;
                 int screenWidth = getResources().getDisplayMetrics().widthPixels;
                 float x = e.getX();
-                if (x < screenWidth * 0.35f) {
+                long step = seekIntervalMs();
+                boolean seekEnabled = preferences.isDoubleTapSeek();
+                if (seekEnabled && x < screenWidth * 0.35f) {
                     if (player.getDuration() <= 0) return false;
-                    long targetPos = Math.max(0, player.getCurrentPosition() - 10000);
+                    long targetPos = Math.max(0, player.getCurrentPosition() - step);
                     player.seekTo(targetPos);
                     appVideoCurrentTime.setText(FormatUtils.formatDuration(targetPos));
                     int progress = (int) ((targetPos * 1000) / player.getDuration());
                     appVideoSeekBar.setProgress(progress);
-                    showSeekHUD(-10000, targetPos);
+                    showSeekHUD(-step, targetPos);
                     hideHUDWithDelay(appVideoFastForwardBox);
-                } else if (x > screenWidth * 0.65f) {
+                } else if (seekEnabled && x > screenWidth * 0.65f) {
                     if (player.getDuration() <= 0) return false;
-                    long targetPos = Math.min(player.getDuration(), player.getCurrentPosition() + 10000);
+                    long targetPos = Math.min(player.getDuration(), player.getCurrentPosition() + step);
                     player.seekTo(targetPos);
                     appVideoCurrentTime.setText(FormatUtils.formatDuration(targetPos));
                     int progress = (int) ((targetPos * 1000) / player.getDuration());
                     appVideoSeekBar.setProgress(progress);
-                    showSeekHUD(10000, targetPos);
+                    showSeekHUD(step, targetPos);
                     hideHUDWithDelay(appVideoFastForwardBox);
                 } else {
                     // Centre region: Play / Pause
@@ -2605,10 +2891,18 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onLongPress(MotionEvent e) {
                 if (isLocked || isHorizontalScrubbing || isVerticalAdjusting || player == null || !player.isPlaying()) return;
+                if (!preferences.isLongPressSpeedUp()) return;
                 isLongPressSpeedBoost = true;
-                player.setPlaybackParameters(new PlaybackParameters(2.0f));
+                float boost = preferences.getLongPressSpeed();
+                player.setPlaybackParameters(new PlaybackParameters(boost));
                 if (speed2xLayout != null) {
+                    TextView label = speed2xLayout.findViewById(R.id.speed2xText);
+                    if (label != null) label.setText(String.format(java.util.Locale.US, "%.1fX", boost));
                     speed2xLayout.setVisibility(View.VISIBLE);
+                }
+                if (preferences.isLongPressVibration()) {
+                    playerView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS,
+                            android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                 }
             }
         });
@@ -2647,7 +2941,7 @@ public class PlayerActivity extends AppCompatActivity {
             }
         }
 
-        if (event.getPointerCount() > 1 && scaleGestureDetector != null) {
+        if (event.getPointerCount() > 1 && scaleGestureDetector != null && preferences.isGestureZoom()) {
             return scaleGestureDetector.onTouchEvent(event);
         }
 
@@ -2680,11 +2974,13 @@ public class PlayerActivity extends AppCompatActivity {
                 float deltaY = initialTouchY - event.getY();
 
                 if (!isHorizontalScrubbing && !isVerticalAdjusting) {
+                    boolean rightSide = initialTouchX >= (screenWidth / 2f);
                     if (Math.abs(deltaX) > 40 && Math.abs(deltaX) > Math.abs(deltaY)) {
-                        isHorizontalScrubbing = true;
-                    } else if (Math.abs(deltaY) > 30) {
+                        isHorizontalScrubbing = preferences.isGestureSeek();
+                    } else if (Math.abs(deltaY) > 30
+                            && (rightSide ? preferences.isGestureBrightness() : preferences.isGestureVolume())) {
                         isVerticalAdjusting = true;
-                        isAdjustingBrightness = initialTouchX >= (screenWidth / 2f);
+                        isAdjustingBrightness = rightSide;
                         if (isAdjustingBrightness) {
                             WindowManager.LayoutParams lp = getWindow().getAttributes();
                             gestureStartBrightness = lp.screenBrightness < 0 ? 0.5f : lp.screenBrightness;
@@ -2815,6 +3111,8 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void hideThumbSeekHUD() {
+        thumbReleaseHandler.removeCallbacks(releaseThumbRetriever);
+        thumbReleaseHandler.postDelayed(releaseThumbRetriever, 5000);
         if (thumbLayout != null && thumbLayout.getVisibility() == View.VISIBLE) {
             thumbLayout.clearAnimation();
             thumbLayout.startAnimation(AnimationUtils.loadAnimation(this, android.R.anim.fade_out));
@@ -2824,6 +3122,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void requestSeekThumbnail(long positionMs) {
         if (currentVideo == null) return;
+        thumbReleaseHandler.removeCallbacks(releaseThumbRetriever);
         latestThumbTargetTimeMs = positionMs;
 
         long bucket = (positionMs / 300L) * 300L;
@@ -2882,6 +3181,13 @@ public class PlayerActivity extends AppCompatActivity {
                     }
                 }
 
+                if (frame != null && frame.getWidth() > 400) {
+                    // Fallback returned a full-resolution frame (8 MB at 1080p, 33 MB at 4K): shrink it.
+                    int h = Math.max(1, Math.round(frame.getHeight() * 320f / frame.getWidth()));
+                    Bitmap small = Bitmap.createScaledBitmap(frame, 320, h, true);
+                    if (small != frame) frame.recycle();
+                    frame = small;
+                }
                 if (frame != null && currentVideo == targetVideo) {
                     final Bitmap finalFrame = frame;
                     thumbCache.put(bucket, finalFrame);
@@ -3123,6 +3429,16 @@ public class PlayerActivity extends AppCompatActivity {
     };
 
     @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Settings → Auto miniplayer: keep playing in a floating window when leaving the app
+        if (preferences != null && preferences.isAutoMiniplayer() && player != null && player.isPlaying()
+                && !isInPictureInPictureMode()) {
+            enterPipMode();
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         if (player != null && currentVideo != null) {
@@ -3149,6 +3465,7 @@ public class PlayerActivity extends AppCompatActivity {
         controlsHideHandler.removeCallbacksAndMessages(null);
         hudHideHandler.removeCallbacksAndMessages(null);
         sleepTimerHandler.removeCallbacksAndMessages(null);
+        thumbReleaseHandler.removeCallbacksAndMessages(null);
 
         if (audioEqualizer != null) audioEqualizer.release();
         if (bassBoost != null) bassBoost.release();

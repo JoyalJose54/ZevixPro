@@ -218,7 +218,7 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
                 videoAdapter.updateData(videoList);
 
                 // Update horizontal recent videos carousel
-                if (!videos.isEmpty()) {
+                if (!videos.isEmpty() && preferences.isShowHistory()) {
                     layoutRecentVideos.setVisibility(View.VISIBLE);
                     recentAdapter.updateData(videos);
                 } else {
@@ -513,6 +513,20 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
                     loadData();
                 });
             });
+        });
+
+        sheet.findViewById(R.id.action_hide_folder).setOnClickListener(v -> {
+            dialog.dismiss();
+            new AlertDialog.Builder(requireContext(), R.style.Theme_ZevixPro_Dialog)
+                    .setTitle("Hide from Scan List")
+                    .setMessage("'" + folder.getFolderName() + "' will no longer appear in Zevix. Files are not deleted.\n\nYou can show it again in Settings → Manage scan list.")
+                    .setPositiveButton("Hide", (d, which) -> {
+                        preferences.setFolderHidden(folder.getFolderPath(), true);
+                        Toast.makeText(getContext(), "Folder hidden", Toast.LENGTH_SHORT).show();
+                        loadData();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
         });
 
         sheet.findViewById(R.id.action_play).setOnClickListener(v -> {

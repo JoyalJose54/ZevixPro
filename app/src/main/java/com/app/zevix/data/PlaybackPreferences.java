@@ -323,5 +323,113 @@ public class PlaybackPreferences {
     public void setRememberRatioEnabled(boolean enabled) {
         prefs.edit().putBoolean("remember_ratio", enabled).apply();
     }
-}
 
+    // ------------------------------------------------------------------
+    // Settings (Settings screen → used by PlayerActivity / MainActivity)
+    // ------------------------------------------------------------------
+
+    // Display
+    public boolean isShowStatusBar() { return prefs.getBoolean("show_status_bar", false); }
+    public void setShowStatusBar(boolean v) { prefs.edit().putBoolean("show_status_bar", v).apply(); }
+
+    /** 0 = Auto rotate (system), 1 = Landscape, 2 = Portrait, 3 = Match video shape */
+    public int getScreenOrientation() { return prefs.getInt("screen_orientation", 0); }
+    public void setScreenOrientation(int v) { prefs.edit().putInt("screen_orientation", v).apply(); }
+
+    // Playback
+    public static final int RESUME_ASK = 0;
+    public static final int RESUME_ALWAYS = 1;
+    public static final int RESUME_NEVER = 2;
+    public int getResumeMode() { return prefs.getInt("resume_mode", RESUME_ALWAYS); }
+    public void setResumeMode(int v) { prefs.edit().putInt("resume_mode", v).apply(); }
+
+    public boolean isAutoMiniplayer() { return prefs.getBoolean("auto_miniplayer", false); }
+    public void setAutoMiniplayer(boolean v) { prefs.edit().putBoolean("auto_miniplayer", v).apply(); }
+
+    public boolean isAutoPlayNext() { return prefs.getBoolean("auto_play_next", true); }
+    public void setAutoPlayNext(boolean v) { prefs.edit().putBoolean("auto_play_next", v).apply(); }
+
+    // Control
+    public boolean isGestureBrightness() { return prefs.getBoolean("gesture_brightness", true); }
+    public void setGestureBrightness(boolean v) { prefs.edit().putBoolean("gesture_brightness", v).apply(); }
+    public boolean isGestureVolume() { return prefs.getBoolean("gesture_volume", true); }
+    public void setGestureVolume(boolean v) { prefs.edit().putBoolean("gesture_volume", v).apply(); }
+    public boolean isGestureSeek() { return prefs.getBoolean("gesture_seek", true); }
+    public void setGestureSeek(boolean v) { prefs.edit().putBoolean("gesture_seek", v).apply(); }
+    public boolean isGestureZoom() { return prefs.getBoolean("gesture_zoom", true); }
+    public void setGestureZoom(boolean v) { prefs.edit().putBoolean("gesture_zoom", v).apply(); }
+
+    /** Fast forward / rewind interval for buttons and double tap, in seconds. */
+    public int getSeekIntervalSec() { return prefs.getInt("seek_interval_sec", 10); }
+    public void setSeekIntervalSec(int v) { prefs.edit().putInt("seek_interval_sec", v).apply(); }
+
+    public boolean isDoubleTapSeek() { return prefs.getBoolean("double_tap_seek", true); }
+    public void setDoubleTapSeek(boolean v) { prefs.edit().putBoolean("double_tap_seek", v).apply(); }
+
+    public boolean isLongPressSpeedUp() { return prefs.getBoolean("long_press_speedup", true); }
+    public void setLongPressSpeedUp(boolean v) { prefs.edit().putBoolean("long_press_speedup", v).apply(); }
+    public float getLongPressSpeed() { return prefs.getFloat("long_press_speed", 2.0f); }
+    public void setLongPressSpeed(float v) { prefs.edit().putFloat("long_press_speed", v).apply(); }
+    public boolean isLongPressVibration() { return prefs.getBoolean("long_press_vibration", true); }
+    public void setLongPressVibration(boolean v) { prefs.edit().putBoolean("long_press_vibration", v).apply(); }
+
+    // Memory
+    public boolean isRememberBackgroundPlay() { return prefs.getBoolean("remember_bg_play", false); }
+    public void setRememberBackgroundPlay(boolean v) { prefs.edit().putBoolean("remember_bg_play", v).apply(); }
+    public boolean getSavedBackgroundPlay() { return prefs.getBoolean("saved_bg_play", false); }
+    public void setSavedBackgroundPlay(boolean v) { prefs.edit().putBoolean("saved_bg_play", v).apply(); }
+
+    public boolean isRememberSpeed() { return prefs.getBoolean("remember_speed", false); }
+    public void setRememberSpeed(boolean v) { prefs.edit().putBoolean("remember_speed", v).apply(); }
+    public float getSavedSpeed() { return prefs.getFloat("saved_speed", 1.0f); }
+    public void setSavedSpeed(float v) { prefs.edit().putFloat("saved_speed", v).apply(); }
+
+    public boolean isRememberBrightness() { return prefs.getBoolean("remember_brightness", true); }
+    public void setRememberBrightness(boolean v) { prefs.edit().putBoolean("remember_brightness", v).apply(); }
+
+    // Languages ("" = no preference). Stored as ISO 639 codes, e.g. "en", "ml".
+    public String getPreferredAudioLanguage() { return prefs.getString("pref_audio_lang", ""); }
+    public void setPreferredAudioLanguage(String v) { prefs.edit().putString("pref_audio_lang", v).apply(); }
+    public String getPreferredSubtitleLanguage() { return prefs.getString("pref_sub_lang", ""); }
+    public void setPreferredSubtitleLanguage(String v) { prefs.edit().putString("pref_sub_lang", v).apply(); }
+
+    // Library
+    public boolean isShowMusic() { return prefs.getBoolean("show_music", true); }
+    public void setShowMusic(boolean v) { prefs.edit().putBoolean("show_music", v).apply(); }
+    public boolean isShowHistory() { return prefs.getBoolean("show_history", true); }
+    public void setShowHistory(boolean v) { prefs.edit().putBoolean("show_history", v).apply(); }
+
+    /** Folders hidden from the scan list ("Hide from Scan List"). */
+    public java.util.Set<String> getHiddenFolders() {
+        return new java.util.HashSet<>(prefs.getStringSet("hidden_folders", new java.util.HashSet<>()));
+    }
+    public boolean isFolderHidden(String folderPath) {
+        return folderPath != null && prefs.getStringSet("hidden_folders", java.util.Collections.emptySet()).contains(folderPath);
+    }
+    public void setFolderHidden(String folderPath, boolean hidden) {
+        java.util.Set<String> set = getHiddenFolders();
+        if (hidden) set.add(folderPath); else set.remove(folderPath);
+        prefs.edit().putStringSet("hidden_folders", set).apply();
+    }
+
+    // Bookmarks: per-video list of "positionMs|name" entries, newest last.
+    private String bookmarkKey(String path) { return "bookmarks_" + (path == null ? "" : path).hashCode(); }
+    public java.util.List<String[]> getBookmarks(String path) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        String raw = prefs.getString(bookmarkKey(path), "");
+        if (raw.isEmpty()) return out;
+        for (String line : raw.split("\n")) {
+            int bar = line.indexOf('|');
+            if (bar > 0) out.add(new String[]{line.substring(0, bar), line.substring(bar + 1)});
+        }
+        return out;
+    }
+    public void setBookmarks(String path, java.util.List<String[]> marks) {
+        StringBuilder sb = new StringBuilder();
+        for (String[] m : marks) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(m[0]).append('|').append(m[1].replace('\n', ' '));
+        }
+        prefs.edit().putString(bookmarkKey(path), sb.toString()).apply();
+    }
+}

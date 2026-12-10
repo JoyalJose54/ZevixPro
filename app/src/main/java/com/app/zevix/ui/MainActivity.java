@@ -252,6 +252,7 @@ public class MainActivity extends AppCompatActivity {
         tabVideo.setOnClickListener(v -> switchTab(0));
         tabMusic.setOnClickListener(v -> switchTab(1));
         tabPlaylist.setOnClickListener(v -> switchTab(2));
+        applyShowMusic();
     }
 
     private void switchTab(int tabIndex) {
@@ -327,13 +328,29 @@ public class MainActivity extends AppCompatActivity {
         btnMainMore.setOnClickListener(this::showMoreMenu);
     }
 
+    private final androidx.activity.result.ActivityResultLauncher<Intent> settingsLauncher =
+            registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() == SettingsActivity.RESULT_LIBRARY_CHANGED) {
+                    applyShowMusic();
+                    if (videoFragment != null) videoFragment.loadData();
+                }
+            });
+
+    /** Settings → Show music: hide the Music tab entirely. */
+    private void applyShowMusic() {
+        boolean show = new com.app.zevix.data.PlaybackPreferences(this).isShowMusic();
+        tabMusic.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show && currentTab == 1) switchTab(0);
+    }
+
     private void showMoreMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(0, 1, 0, "Select");
         popup.getMenu().add(0, 2, 1, "Network Stream");
         popup.getMenu().add(0, 4, 2, "Refresh");
         popup.getMenu().add(0, 5, 3, "Equalizer");
-        popup.getMenu().add(0, 6, 4, "Settings");
+        popup.getMenu().add(0, 7, 4, "Theme");
+        popup.getMenu().add(0, 6, 5, "Settings");
 
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -354,7 +371,10 @@ public class MainActivity extends AppCompatActivity {
                     startActivity(new Intent(this, EqualizerActivity.class));
                     return true;
                 case 6:
-                    startActivity(new Intent(this, SettingsActivity.class));
+                    settingsLauncher.launch(new Intent(this, SettingsActivity.class));
+                    return true;
+                case 7:
+                    startActivity(new Intent(this, ThemeActivity.class));
                     return true;
             }
             return false;

@@ -78,6 +78,8 @@ public class MediaStoreRepository {
                 break;
         }
 
+        java.util.Set<String> hiddenFolders = new PlaybackPreferences(context).getHiddenFolders();
+
         try (Cursor cursor = context.getContentResolver().query(
                 collection,
                 projection,
@@ -131,6 +133,10 @@ public class MediaStoreRepository {
                     if (size > 0 && path != null && new File(path).exists()) {
                         TrashManager tm = TrashManager.getInstance(context);
                         if (tm.isPathTrashed(path) || tm.isPathPermanentlyDeleted(path)) {
+                            continue;
+                        }
+                        // "Hide from Scan List" (Settings → Manage scan list to unhide)
+                        if (hiddenFolders.contains(folderPath)) {
                             continue;
                         }
                         videoList.add(new VideoItem(id, title, displayName, path, contentUri,
