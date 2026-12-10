@@ -6,6 +6,7 @@ import '../../services/playback_preferences.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/equalizer_dialog.dart';
 import 'player_controls_settings_screen.dart';
+import '../../models/subtitle_style.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -147,6 +148,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         const SizedBox(height: 28),
 
+        // Subtitles Section
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              "SUBTITLES",
+              style: TextStyle(color: AppTheme.accentColor, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.restart_alt, size: 16),
+              label: const Text("Reset"),
+              style: TextButton.styleFrom(foregroundColor: AppTheme.textSecondary),
+              onPressed: () async {
+                await _prefs.resetSubtitleStyle();
+                setState(() {});
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _buildSubtitleSettings(),
+
+        const SizedBox(height: 28),
+
         // Audio & Visual Section
         const Text(
           "AUDIO & EQUALIZER",
@@ -242,6 +267,186 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSubtitleSettings() {
+    final font = _prefs.subtitleFont;
+    final size = _prefs.subtitleSize;
+    final color = _prefs.subtitleColor;
+    final background = _prefs.subtitleBackground;
+
+    Widget row({required IconData icon, required String title, required String subtitle, required Widget control}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.white70, size: 22),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(color: Colors.white, fontSize: 15)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            control,
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.bgCard,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.dividerLine),
+      ),
+      child: Column(
+        children: [
+          // Live preview
+          Container(
+            height: 120,
+            margin: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF1B2A1B), Color(0xFF0A0A0A), Color(0xFF16213A)],
+              ),
+            ),
+            alignment: Alignment.bottomCenter,
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: background ? const Color(0xB0000000) : Colors.transparent,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                "This is how your subtitles will look.",
+                style: TextStyle(
+                  fontFamily: font,
+                  fontSize: 18 * size / 100,
+                  color: color,
+                  shadows: background
+                      ? null
+                      : const [Shadow(color: Colors.black, blurRadius: 3, offset: Offset(1, 1))],
+                ),
+              ),
+            ),
+          ),
+          const Divider(),
+          row(
+            icon: Icons.font_download_outlined,
+            title: "Font",
+            subtitle: "Choose your preferred subtitle font",
+            control: Wrap(
+              spacing: 6,
+              children: [
+                for (final f in SubtitleStyleOptions.fonts)
+                  ChoiceChip(
+                    label: Text(f, style: TextStyle(fontFamily: f, fontSize: 12)),
+                    selected: f == font,
+                    selectedColor: AppTheme.accentColor.withValues(alpha: 0.2),
+                    side: BorderSide(color: f == font ? AppTheme.accentColor : AppTheme.dividerLine),
+                    showCheckmark: false,
+                    onSelected: (_) async {
+                      await _prefs.setSubtitleFont(f);
+                      setState(() {});
+                    },
+                  ),
+              ],
+            ),
+          ),
+          const Divider(),
+          row(
+            icon: Icons.format_size,
+            title: "Text Size",
+            subtitle: "Adjust subtitle size for your display",
+            control: SizedBox(
+              width: 260,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Slider(
+                      value: size,
+                      min: SubtitleStyleOptions.minSize,
+                      max: SubtitleStyleOptions.maxSize,
+                      divisions: 15,
+                      activeColor: AppTheme.accentColor,
+                      inactiveColor: Colors.white24,
+                      onChanged: (v) => setState(() => _prefs.setSubtitleSize(v)),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text("${size.round()}%",
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Divider(),
+          row(
+            icon: Icons.palette_outlined,
+            title: "Text Color",
+            subtitle: "Pick a high-contrast subtitle color",
+            control: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final c in SubtitleStyleOptions.colors)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () async {
+                        await _prefs.setSubtitleColor(c);
+                        setState(() {});
+                      },
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: c.toARGB32() == color.toARGB32() ? AppTheme.accentColor : Colors.white24,
+                            width: c.toARGB32() == color.toARGB32() ? 2.5 : 1,
+                          ),
+                        ),
+                        child: c.toARGB32() == color.toARGB32()
+                            ? const Icon(Icons.check, color: Colors.black, size: 16)
+                            : null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(),
+          row(
+            icon: Icons.subtitles_outlined,
+            title: "Background",
+            subtitle: "Dark box behind the text for better readability",
+            control: Switch(
+              value: background,
+              activeThumbColor: AppTheme.accentColor,
+              onChanged: (v) async {
+                await _prefs.setSubtitleBackground(v);
+                setState(() {});
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

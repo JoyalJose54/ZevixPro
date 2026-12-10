@@ -88,7 +88,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   bool _useNativeSubtitles = false;
   bool _pastelMode = false;
   double _subtitleDelay = 0.0;
-  String _subtitleFont = 'Montserrat';
+  String _subtitleFont = 'Segoe UI';
   double _subtitleSize = 100.0;
   double _subtitlePosition = 100.0;
   bool _subtitleBackground = true;
@@ -136,6 +136,11 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
     _controlLayout = widget.preferences.controlLayout;
     _seekSeconds = widget.preferences.seekSeconds;
+    _subtitleFont = widget.preferences.subtitleFont;
+    _subtitleSize = widget.preferences.subtitleSize;
+    _subtitleColor = widget.preferences.subtitleColor;
+    _subtitleBackground = widget.preferences.subtitleBackground;
+    _subtitlePosition = widget.preferences.subtitlePosition;
 
     _currentVideo = widget.video;
     _currentIndex = widget.playlist.indexWhere((v) => v.path == _currentVideo.path);
@@ -269,9 +274,12 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
     final hex = '#${_subtitleColor.toARGB32().toRadixString(16).padLeft(8, '0')}';
     _setMpvProperty('sub-color', hex);
+    // mpv only draws sub-back-color when the border style is a background box
     if (_subtitleBackground) {
+      _setMpvProperty('sub-border-style', 'background-box');
       _setMpvProperty('sub-back-color', '#B0000000');
     } else {
+      _setMpvProperty('sub-border-style', 'outline-and-shadow');
       _setMpvProperty('sub-back-color', '#00000000');
     }
   }
@@ -839,26 +847,31 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                       subtitleFont: _subtitleFont,
                                       onSubtitleFontChanged: (font) {
                                         setState(() => _subtitleFont = font);
+                                        widget.preferences.setSubtitleFont(font);
                                         _applyMpvSubtitles();
                                       },
                                       subtitleSize: _subtitleSize,
                                       onSubtitleSizeChanged: (size) {
                                         setState(() => _subtitleSize = size);
+                                        widget.preferences.setSubtitleSize(size);
                                         _applyMpvSubtitles();
                                       },
                                       subtitlePosition: _subtitlePosition,
                                       onSubtitlePositionChanged: (pos) {
                                         setState(() => _subtitlePosition = pos);
+                                        widget.preferences.setSubtitlePosition(pos);
                                         _applyMpvSubtitles();
                                       },
                                       subtitleBackground: _subtitleBackground,
                                       onToggleSubtitleBackground: (bg) {
                                         setState(() => _subtitleBackground = bg);
+                                        widget.preferences.setSubtitleBackground(bg);
                                         _applyMpvSubtitles();
                                       },
                                       subtitleColor: _subtitleColor,
                                       onSubtitleColorChanged: (c) {
                                         setState(() => _subtitleColor = c);
+                                        widget.preferences.setSubtitleColor(c);
                                         _applyMpvSubtitles();
                                       },
                                       // Audio Tracks

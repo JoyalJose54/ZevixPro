@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/painting.dart';
 import '../models/player_control.dart';
+import '../models/subtitle_style.dart';
 
 class PlaybackPreferences {
   static const String _keyResumePrefix = "resume_pos_";
@@ -22,6 +24,11 @@ class PlaybackPreferences {
   static const String _keyControlsLeft = "player_controls_left";
   static const String _keyControlsRight = "player_controls_right";
   static const String _keySeekSeconds = "seek_seconds";
+  static const String _keySubFont = "subtitle_font";
+  static const String _keySubSize = "subtitle_size";
+  static const String _keySubColor = "subtitle_color";
+  static const String _keySubBackground = "subtitle_background";
+  static const String _keySubPosition = "subtitle_position";
 
   final SharedPreferences _prefs;
 
@@ -168,5 +175,30 @@ class PlaybackPreferences {
   Future<void> resetControlLayout() async {
     await _prefs.remove(_keyControlsLeft);
     await _prefs.remove(_keyControlsRight);
+  }
+
+  // Subtitle style (Settings → Subtitles, also changed from the in-player menu)
+  String get subtitleFont => SubtitleStyleOptions.normalizeFont(_prefs.getString(_keySubFont));
+  Future<void> setSubtitleFont(String font) async => await _prefs.setString(_keySubFont, font);
+
+  double get subtitleSize => (_prefs.getDouble(_keySubSize) ?? SubtitleStyleOptions.defaultSize)
+      .clamp(SubtitleStyleOptions.minSize, SubtitleStyleOptions.maxSize);
+  Future<void> setSubtitleSize(double size) async => await _prefs.setDouble(_keySubSize, size);
+
+  Color get subtitleColor => Color(_prefs.getInt(_keySubColor) ?? 0xFFFFFFFF);
+  Future<void> setSubtitleColor(Color color) async => await _prefs.setInt(_keySubColor, color.toARGB32());
+
+  bool get subtitleBackground => _prefs.getBool(_keySubBackground) ?? true;
+  Future<void> setSubtitleBackground(bool on) async => await _prefs.setBool(_keySubBackground, on);
+
+  double get subtitlePosition => (_prefs.getDouble(_keySubPosition) ?? SubtitleStyleOptions.defaultPosition).clamp(0.0, 100.0);
+  Future<void> setSubtitlePosition(double pos) async => await _prefs.setDouble(_keySubPosition, pos);
+
+  Future<void> resetSubtitleStyle() async {
+    await _prefs.remove(_keySubFont);
+    await _prefs.remove(_keySubSize);
+    await _prefs.remove(_keySubColor);
+    await _prefs.remove(_keySubBackground);
+    await _prefs.remove(_keySubPosition);
   }
 }

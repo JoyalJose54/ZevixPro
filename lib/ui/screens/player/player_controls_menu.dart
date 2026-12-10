@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../models/subtitle_style.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -927,7 +928,7 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
         ),
         const SizedBox(height: 8),
         Row(
-          children: ["Cinejoy", "Netflix", "Montserrat"].map((font) {
+          children: SubtitleStyleOptions.fonts.map((font) {
             final isSel = widget.subtitleFont == font;
             return Expanded(
               child: Padding(
@@ -1021,24 +1022,7 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
         const SizedBox(height: 10),
         Row(
           children: [
-            _buildColorCircle(const Color(0xFFFFFFFF)),
-            _buildColorCircle(const Color(0xFF93C5FD)),
-            _buildColorCircle(const Color(0xFFFDE047)),
-            _buildColorCircle(const Color(0xFF86EFAC)),
-            // Custom edit button
-            GestureDetector(
-              onTap: () => widget.onSubtitleColorChanged(const Color(0xFFFF80DF)),
-              child: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
-                ),
-                child: const Icon(Icons.edit, color: Colors.white70, size: 16),
-              ),
-            ),
+            for (final c in SubtitleStyleOptions.colors) _buildColorCircle(c),
           ],
         ),
       ],
