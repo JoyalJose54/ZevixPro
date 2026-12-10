@@ -8,7 +8,10 @@ import '../services/playback_preferences.dart';
 class MusicProvider extends ChangeNotifier {
   final PlaybackPreferences preferences;
   late final MediaScannerService scanner;
-  late final Player _player;
+  // The music engine (a full mpv instance) is created on first use, not at app start,
+  // so it costs no memory unless music is actually played.
+  Player? _playerInstance;
+  Player get _player => _playerInstance ??= _createPlayer();
 
   List<MusicItem> _allTracks = [];
   List<MusicItem> _queue = [];
@@ -27,34 +30,6 @@ class MusicProvider extends ChangeNotifier {
 
   MusicProvider({required this.preferences}) {
     scanner = MediaScannerService(preferences);
-    _player = Player(configuration: const PlayerConfiguration());
-
-    _posSub = _player.stream.position.listen((pos) {
-      _position = pos;
-      notifyListeners();
-    });
-
-    _durSub = _player.stream.duration.listen((dur) {
-      _duration = dur;
-      notifyListeners();
-    });
-
-    _playSub = _player.stream.playing.listen((playing) {
-      _isPlaying = playing;
-      notifyListeners();
-    });
-
-    _compSub = _player.stream.completed.listen((completed) {
-      if (completed) {
-        if (_isRepeat) {
-          _player.seek(Duration.zero);
-          _player.play();
-        } else {
-          playNext();
-        }
-      }
-    });
-
     loadTracks();
   }
 
@@ -68,6 +43,38 @@ class MusicProvider extends ChangeNotifier {
   bool get isShuffle => _isShuffle;
   bool get isRepeat => _isRepeat;
   Player get player => _player;
+
+  Player _createPlayer() {
+    final player = Player(configuration: const PlayerConfiguration());
+
+    _posSub = player.stream.position.listen((pos) {
+      _position = pos;
+      notifyListeners();
+    });
+
+    _durSub = player.stream.duration.listen((dur) {
+      _duration = dur;
+      notifyListeners();
+    });
+
+    _playSub = player.stream.playing.listen((playing) {
+      _isPlaying = playing;
+      notifyListeners();
+    });
+
+    _compSub = player.stream.completed.listen((completed) {
+      if (completed) {
+        if (_isRepeat) {
+          player.seek(Duration.zero);
+          player.play();
+        } else {
+          playNext();
+        }
+      }
+    });
+
+    return player;
+  }
 
   Future<void> loadTracks() async {
     _isLoading = true;
@@ -144,7 +151,7 @@ class MusicProvider extends ChangeNotifier {
   }
 
   Future<void> stop() async {
-    await _player.stop();
+    await _playerInstance?.stop();
     _currentIndex = -1;
     notifyListeners();
   }
@@ -155,7 +162,7 @@ class MusicProvider extends ChangeNotifier {
     _durSub?.cancel();
     _playSub?.cancel();
     _compSub?.cancel();
-    _player.dispose();
+    _playerInstance?.dispose();
     super.dispose();
   }
 }

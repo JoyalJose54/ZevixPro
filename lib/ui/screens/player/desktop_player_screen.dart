@@ -150,12 +150,17 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     if (_currentIndex == -1) _currentIndex = 0;
 
     // Direct3D 11 GPU Hardware Acceleration Engine on Windows
+    // media_kit turns mpv's cache on and uses bufferSize for BOTH the read-ahead and the
+    // already-played (back) buffer. 150 MB here meant up to 300 MB of the file held in RAM.
+    // Local files read instantly, so a small cache is plenty (VLC keeps well under a second).
     _player = Player(
       configuration: const PlayerConfiguration(
         title: "Zevix Pro Cinema Engine",
-        bufferSize: 150 * 1024 * 1024,
+        bufferSize: 32 * 1024 * 1024,
       ),
     );
+    _setMpvProperty('demuxer-max-back-bytes', '${8 * 1024 * 1024}');
+    _setMpvProperty('cache-secs', '10');
 
     _videoController = VideoController(
       _player,
