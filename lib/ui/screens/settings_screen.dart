@@ -241,11 +241,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           child: Column(
             children: [
-              const ListTile(
-                leading: Icon(Icons.folder_special, color: Colors.white70),
-                title: Text("Default PC Media Folders", style: TextStyle(color: Colors.white)),
-                subtitle: Text("Videos, Downloads, Music", style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-                trailing: Text("Default", style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+              SwitchListTile(
+                secondary: const Icon(Icons.storage, color: Colors.white70),
+                title: const Text("Scan all drives", style: TextStyle(color: Colors.white)),
+                subtitle: Text(
+                  _prefs.scanAllDrives
+                      ? "Finds videos and music anywhere on this PC (skips Windows and program folders)"
+                      : "Only Videos, Downloads, Music and Desktop",
+                  style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                ),
+                value: _prefs.scanAllDrives,
+                activeColor: AppTheme.accentColor,
+                onChanged: (v) async {
+                  await _prefs.setScanAllDrives(v);
+                  setState(() {});
+                  await media.loadMedia();
+                },
               ),
               if (_prefs.watchedFolders.isNotEmpty) const Divider(),
               ..._prefs.watchedFolders.map((fPath) {

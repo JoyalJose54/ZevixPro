@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import '../models/video_item.dart';
 import '../models/music_item.dart';
@@ -6,38 +7,56 @@ import '../models/folder_item.dart';
 import 'playback_preferences.dart';
 
 class MediaScannerService {
+  /// Every video container mpv/FFmpeg can play.
   static const Set<String> videoExtensions = {
-    '.mp4', '.mkv', '.avi', '.mov', '.flv', '.wmv',
-    '.webm', '.ts', '.m4v', '.3gp', '.rmvb', '.vob',
-    '.mpg', '.mpeg', '.m2ts', '.ogv'
+    '.mp4', '.m4v', '.mkv', '.mk3d', '.webm', '.avi', '.divx', '.xvid', '.mov', '.qt',
+    '.wmv', '.asf', '.flv', '.f4v', '.ts', '.mts', '.m2ts', '.m2t', '.tp', '.trp',
+    '.3gp', '.3g2', '.rm', '.rmvb', '.vob', '.mpg', '.mpeg', '.mpe', '.m1v', '.m2v',
+    '.mpv', '.ogv', '.ogm', '.mxf', '.dv', '.mod', '.tod', '.vro', '.wtv', '.dvr-ms',
+    '.nut', '.y4m', '.h264', '.264', '.h265', '.265', '.hevc', '.avc', '.ivf', '.amv',
   };
 
+  /// Every audio format mpv/FFmpeg can play.
   static const Set<String> musicExtensions = {
-    '.mp3', '.flac', '.wav', '.aac', '.m4a',
-    '.ogg', '.wma', '.opus', '.alac', '.aiff'
+    '.mp3', '.flac', '.wav', '.aac', '.m4a', '.m4b', '.ogg', '.oga', '.wma', '.opus',
+    '.alac', '.aiff', '.aif', '.ape', '.wv', '.mka', '.ac3', '.eac3', '.dts', '.amr',
+    '.caf', '.tta', '.mpc', '.spx', '.au', '.mp2',
+  };
+
+  /// Folders never worth scanning (system, programs, caches, dev tooling).
+  static const Set<String> _skipDirNames = {
+    'windows', 'program files', 'program files (x86)', 'programdata', 'appdata',
+    'system volume information', 'recovery', 'perflogs', 'msocache', 'intel', 'amd',
+    'nvidia', 'drivers', 'node_modules', 'build', '.gradle', '.git', '.dart_tool',
+    'pub-cache', '.android', '.vscode', 'windowsapps', 'steamapps', 'temp', 'tmp',
   };
 
   final PlaybackPreferences preferences;
 
   MediaScannerService(this.preferences);
 
+  /// Folders to scan: every drive on the PC (Settings → Scan all drives), or the
+  /// standard user folders, plus any folders the user added.
   Future<List<Directory>> getDefaultSearchDirectories() async {
     final dirs = <Directory>[];
 
-    // Standard User folders on Windows
-    final userProfile = Platform.environment['USERPROFILE'];
-    if (userProfile != null) {
-      final videos = Directory(p.join(userProfile, 'Videos'));
-      if (videos.existsSync()) dirs.add(videos);
+    if (preferences.scanAllDrives && Platform.isWindows) {
+      for (var c = 'C'.codeUnitAt(0); c <= 'Z'.codeUnitAt(0); c++) {
+        final drive = Directory('${String.fromCharCode(c)}:\\');
+        try {
+          if (drive.existsSync()) dirs.add(drive);
+        } catch (_) {}
+      }
+    }
 
-      final downloads = Directory(p.join(userProfile, 'Downloads'));
-      if (downloads.existsSync()) dirs.add(downloads);
-
-      final music = Directory(p.join(userProfile, 'Music'));
-      if (music.existsSync()) dirs.add(music);
-
-      final desktop = Directory(p.join(userProfile, 'Desktop'));
-      if (desktop.existsSync()) dirs.add(desktop);
+    if (dirs.isEmpty) {
+      final userProfile = Platform.environment['USERPROFILE'];
+      if (userProfile != null) {
+        for (final name in ['Videos', 'Downloads', 'Music', 'Desktop']) {
+          final d = Directory(p.join(userProfile, name));
+          if (d.existsSync()) dirs.add(d);
+        }
+      }
     }
 
     // Custom watched folders from preferences
@@ -51,139 +70,121 @@ class MediaScannerService {
     return dirs;
   }
 
-  Future<List<VideoItem>> scanVideos() async {
-    final searchDirs = await getDefaultSearchDirectories();
-    final List<VideoItem> videos = [];
-    final Set<String> visitedPaths = {};
+  // Videos and music come from one walk of the disk, shared by both scans.
+  static Future<_ScanResult>? _pendingScan;
+  static String _pendingRoots = '';
+  static DateTime _pendingStarted = DateTime.fromMillisecondsSinceEpoch(0);
 
-    for (final dir in searchDirs) {
-      await _scanDirectoryForVideos(dir, videos, visitedPaths, maxDepth: 4);
+  Future<_ScanResult> _scanAll() async {
+    final roots = (await getDefaultSearchDirectories()).map((d) => d.path).toList();
+    final key = roots.join('|');
+    if (_pendingScan != null && key == _pendingRoots &&
+        DateTime.now().difference(_pendingStarted) < const Duration(seconds: 20)) {
+      return _pendingScan!;
     }
+    _pendingRoots = key;
+    _pendingStarted = DateTime.now();
+    // Walk the disk on a background isolate so the window never freezes.
+    _pendingScan = Isolate.run(() => _walk(roots));
+    return _pendingScan!;
+  }
 
+  Future<List<VideoItem>> scanVideos() async {
+    final result = await _scanAll();
+    final videos = <VideoItem>[];
+    for (final f in result.videos) {
+      final fileName = p.basename(f.path);
+      final parentDir = p.dirname(f.path);
+      final parentName = p.basename(parentDir);
+
+      // Estimate basic resolution hint from filename if present (e.g. 4K, 2160p, 1080p, 720p)
+      int width = 0;
+      int height = 0;
+      final upper = fileName.toUpperCase();
+      if (upper.contains("4K") || upper.contains("2160P") || upper.contains("UHD")) {
+        width = 3840; height = 2160;
+      } else if (upper.contains("1080P") || upper.contains("FHD")) {
+        width = 1920; height = 1080;
+      } else if (upper.contains("720P") || upper.contains("HD")) {
+        width = 1280; height = 720;
+      }
+
+      videos.add(VideoItem(
+        id: f.path.hashCode,
+        title: p.basenameWithoutExtension(fileName),
+        displayName: fileName,
+        path: f.path,
+        duration: const Duration(seconds: 0), // populated on load or playback
+        size: f.size,
+        dateModified: DateTime.fromMillisecondsSinceEpoch(f.modifiedMs),
+        width: width,
+        height: height,
+        folderName: parentName.isEmpty ? parentDir : parentName,
+        folderPath: parentDir,
+      ));
+    }
     return videos;
   }
 
-  Future<void> _scanDirectoryForVideos(
-    Directory dir,
-    List<VideoItem> result,
-    Set<String> visited, {
-    int maxDepth = 4,
-    int currentDepth = 0,
-  }) async {
-    if (currentDepth > maxDepth) return;
-
-    try {
-      final entities = dir.listSync(followLinks: false);
-      for (final entity in entities) {
-        if (entity is File) {
-          final ext = p.extension(entity.path).toLowerCase();
-          if (videoExtensions.contains(ext) && !visited.contains(entity.path.toLowerCase())) {
-            visited.add(entity.path.toLowerCase());
-            try {
-              final stat = entity.statSync();
-              final fileName = p.basename(entity.path);
-              final parentDir = p.dirname(entity.path);
-              final parentName = p.basename(parentDir);
-
-              // Estimate basic resolution hint from filename if present (e.g. 4K, 2160p, 1080p, 720p)
-              int width = 0;
-              int height = 0;
-              final upper = fileName.toUpperCase();
-              if (upper.contains("4K") || upper.contains("2160P") || upper.contains("UHD")) {
-                width = 3840; height = 2160;
-              } else if (upper.contains("1080P") || upper.contains("FHD")) {
-                width = 1920; height = 1080;
-              } else if (upper.contains("720P") || upper.contains("HD")) {
-                width = 1280; height = 720;
-              }
-
-              result.add(VideoItem(
-                id: entity.path.hashCode,
-                title: p.basenameWithoutExtension(fileName),
-                displayName: fileName,
-                path: entity.path,
-                duration: const Duration(seconds: 0), // populated on load or playback
-                size: stat.size,
-                dateModified: stat.modified,
-                width: width,
-                height: height,
-                folderName: parentName.isEmpty ? "Videos" : parentName,
-                folderPath: parentDir,
-              ));
-            } catch (_) {}
-          }
-        } else if (entity is Directory) {
-          final dirName = p.basename(entity.path);
-          // Skip hidden and system directories
-          if (!dirName.startsWith('.') &&
-              !dirName.startsWith('\$') &&
-              dirName != 'AppData' &&
-              dirName != 'Windows' &&
-              dirName != 'node_modules' &&
-              dirName != '.gradle' &&
-              dirName != 'build') {
-            await _scanDirectoryForVideos(entity, result, visited, maxDepth: maxDepth, currentDepth: currentDepth + 1);
-          }
-        }
-      }
-    } catch (_) {}
+  Future<List<MusicItem>> scanMusic() async {
+    final result = await _scanAll();
+    return result.music.map((f) {
+      final fileName = p.basename(f.path);
+      final parentName = p.basename(p.dirname(f.path));
+      return MusicItem(
+        id: f.path.hashCode,
+        title: p.basenameWithoutExtension(fileName),
+        artist: parentName.isEmpty ? "Unknown Artist" : parentName,
+        album: "Local Music",
+        path: f.path,
+        duration: const Duration(seconds: 0),
+        size: f.size,
+      );
+    }).toList();
   }
 
-  Future<List<MusicItem>> scanMusic() async {
-    final searchDirs = await getDefaultSearchDirectories();
-    final List<MusicItem> music = [];
-    final Set<String> visitedPaths = {};
+  /// Runs on a background isolate: finds every video and audio file under [roots].
+  static _ScanResult _walk(List<String> roots) {
+    final videos = <_FoundFile>[];
+    final music = <_FoundFile>[];
+    final seen = <String>{};
 
-    for (final dir in searchDirs) {
-      await _scanDirectoryForMusic(dir, music, visitedPaths, maxDepth: 4);
+    void visit(Directory dir, int depth) {
+      if (depth > 14) return;
+      List<FileSystemEntity> entries;
+      try {
+        entries = dir.listSync(followLinks: false);
+      } catch (_) {
+        return; // no permission, offline drive, etc.
+      }
+      for (final e in entries) {
+        if (e is File) {
+          final ext = p.extension(e.path).toLowerCase();
+          final isVideo = videoExtensions.contains(ext);
+          final isMusic = !isVideo && musicExtensions.contains(ext);
+          if (!isVideo && !isMusic) continue;
+          if (!seen.add(e.path.toLowerCase())) continue;
+          try {
+            final st = e.statSync();
+            // Skip tiny clips (UI sounds, game assets, broken files).
+            if (st.size < (isVideo ? 100 * 1024 : 50 * 1024)) continue;
+            final f = _FoundFile(e.path, st.size, st.modified.millisecondsSinceEpoch);
+            (isVideo ? videos : music).add(f);
+          } catch (_) {}
+        } else if (e is Directory) {
+          final name = p.basename(e.path);
+          if (name.startsWith('.') || name.startsWith('\$') || _skipDirNames.contains(name.toLowerCase())) {
+            continue;
+          }
+          visit(e, depth + 1);
+        }
+      }
     }
 
-    return music;
-  }
-
-  Future<void> _scanDirectoryForMusic(
-    Directory dir,
-    List<MusicItem> result,
-    Set<String> visited, {
-    int maxDepth = 4,
-    int currentDepth = 0,
-  }) async {
-    if (currentDepth > maxDepth) return;
-
-    try {
-      final entities = dir.listSync(followLinks: false);
-      for (final entity in entities) {
-        if (entity is File) {
-          final ext = p.extension(entity.path).toLowerCase();
-          if (musicExtensions.contains(ext) && !visited.contains(entity.path.toLowerCase())) {
-            visited.add(entity.path.toLowerCase());
-            try {
-              final stat = entity.statSync();
-              final fileName = p.basename(entity.path);
-              final parentName = p.basename(p.dirname(entity.path));
-
-              result.add(MusicItem(
-                id: entity.path.hashCode,
-                title: p.basenameWithoutExtension(fileName),
-                artist: parentName.isEmpty ? "Unknown Artist" : parentName,
-                album: "Local Music",
-                path: entity.path,
-                duration: const Duration(seconds: 0),
-                size: stat.size,
-              ));
-            } catch (_) {}
-          }
-        } else if (entity is Directory) {
-          final dirName = p.basename(entity.path);
-          if (!dirName.startsWith('.') &&
-              !dirName.startsWith('\$') &&
-              dirName != 'AppData' &&
-              dirName != 'Windows') {
-            await _scanDirectoryForMusic(entity, result, visited, maxDepth: maxDepth, currentDepth: currentDepth + 1);
-          }
-        }
-      }
-    } catch (_) {}
+    for (final r in roots) {
+      visit(Directory(r), 0);
+    }
+    return _ScanResult(videos, music);
   }
 
   List<FolderItem> groupVideosByFolder(List<VideoItem> videos) {
@@ -210,3 +211,15 @@ class MediaScannerService {
   }
 }
 
+class _FoundFile {
+  final String path;
+  final int size;
+  final int modifiedMs;
+  const _FoundFile(this.path, this.size, this.modifiedMs);
+}
+
+class _ScanResult {
+  final List<_FoundFile> videos;
+  final List<_FoundFile> music;
+  const _ScanResult(this.videos, this.music);
+}

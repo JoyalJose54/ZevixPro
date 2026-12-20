@@ -120,6 +120,10 @@ class PlaybackPreferences {
     return added;
   }
 
+  // Scan every drive on the PC for videos and music (default on)
+  bool get scanAllDrives => _prefs.getBool('scan_all_drives') ?? true;
+  Future<void> setScanAllDrives(bool v) => _prefs.setBool('scan_all_drives', v);
+
   // Watched Folders for scanner
   List<String> get watchedFolders => _prefs.getStringList(_keyWatchedFolders) ?? [];
 
