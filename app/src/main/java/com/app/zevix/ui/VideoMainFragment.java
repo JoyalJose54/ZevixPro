@@ -30,7 +30,6 @@ import com.app.zevix.adapter.RecentVideoAdapter;
 import com.app.zevix.adapter.VideoAdapter;
 import com.app.zevix.data.MediaStoreRepository;
 import com.app.zevix.data.PlaybackPreferences;
-import com.app.zevix.data.PlaylistManager;
 import com.app.zevix.data.PrivateVaultManager;
 import com.app.zevix.data.TrashManager;
 import com.app.zevix.model.FolderItem;
@@ -39,7 +38,6 @@ import com.app.zevix.utils.FormatUtils;
 import com.app.zevix.utils.PermissionHelper;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
-import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -65,6 +63,8 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
     private TextView tvChipAllVideos;
     private View chipPrivacy;
     private View chipTrash;
+    private ImageView chipHistory;
+    private android.content.Context appContext; // safe in background work after the screen closes
 
     // Section header
     private TextView tvSectionCount;
@@ -91,7 +91,8 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_video_main, container, false);
-        preferences = new PlaybackPreferences(requireContext());
+        appContext = requireContext().getApplicationContext();
+        preferences = new PlaybackPreferences(appContext);
 
         swipeRefresh = view.findViewById(R.id.swipe_refresh);
         recyclerView = view.findViewById(R.id.recycler_view);
@@ -105,6 +106,7 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
         tvChipAllVideos = view.findViewById(R.id.tv_chip_all_videos);
         chipPrivacy = view.findViewById(R.id.chip_privacy);
         chipTrash = view.findViewById(R.id.chip_trash);
+        chipHistory = view.findViewById(R.id.chip_history);
 
         tvSectionCount = view.findViewById(R.id.tv_section_count);
         tvSectionSubInfo = view.findViewById(R.id.tv_section_subinfo);
@@ -151,6 +153,15 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
             updateModeUI();
         });
 
+        chipHistory.setOnClickListener(v -> {
+            boolean show = !preferences.isShowHistory();
+            preferences.setShowHistory(show);
+            updateHistory();
+            if (show && layoutRecentVideos.getVisibility() != View.VISIBLE) {
+                Toast.makeText(getContext(), "Videos you play will show up here", Toast.LENGTH_SHORT).show();
+            }
+        });
+
         chipPrivacy.setOnClickListener(v -> {
             Intent intent = new Intent(getContext(), FileProtectionActivity.class);
             startActivity(intent);
@@ -160,6 +171,29 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
             Intent intent = new Intent(getContext(), TrashActivity.class);
             startActivity(intent);
         });
+    }
+
+    /** Recently played videos, latest first. Shown or hidden with the clock chip. */
+    private void updateHistory() {
+        boolean show = preferences.isShowHistory();
+        chipHistory.setBackgroundResource(show ? R.drawable.bg_chip_promoter_active : R.drawable.bg_chip_promoter);
+        chipHistory.setImageTintList(android.content.res.ColorStateList.valueOf(
+                requireContext().getColor(show ? R.color.accent_color : R.color.text_secondary)));
+
+        List<VideoItem> played = new ArrayList<>();
+        java.util.Map<VideoItem, Long> times = new java.util.IdentityHashMap<>();
+        if (show) {
+            for (VideoItem v : videoList) {
+                long time = preferences.getLastPlayed(v.getPath());
+                if (time > 0) {
+                    played.add(v);
+                    times.put(v, time);
+                }
+            }
+            played.sort((a, b) -> Long.compare(times.get(b), times.get(a)));
+        }
+        recentAdapter.updateData(played);
+        layoutRecentVideos.setVisibility(played.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void updateModeUI() {
@@ -196,8 +230,11 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
         Executors.newSingleThreadExecutor().execute(() -> {
             int sortOrder = preferences.getSortOrder();
             int folderSortOrder = preferences.getFolderSortOrder();
-            List<VideoItem> videos = MediaStoreRepository.getAllVideos(requireContext(), sortOrder);
-            List<FolderItem> folders = MediaStoreRepository.getAllFolders(requireContext(), folderSortOrder);
+            List<VideoItem> videos = MediaStoreRepository.getAllVideos(appContext, sortOrder);
+            List<FolderItem> folders = MediaStoreRepository.getAllFolders(appContext, folderSortOrder);
+
+            preferences.rememberExistingFolders(folders);
+            boolean oldTrash = TrashManager.getInstance(appContext).hasItems();
 
             // Add Recent Added synthetic folder if videos exist
             if (!videos.isEmpty()) {
@@ -210,21 +247,17 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
             }
 
             new Handler(Looper.getMainLooper()).post(() -> {
+                if (getContext() == null) return;
                 swipeRefresh.setRefreshing(false);
                 videoList = videos;
                 folderList = folders;
+                // Only there until videos trashed by an older version are restored or removed
+                chipTrash.setVisibility(oldTrash ? View.VISIBLE : View.GONE);
 
                 folderAdapter.updateData(folderList);
                 videoAdapter.updateData(videoList);
 
-                // Update horizontal recent videos carousel
-                if (!videos.isEmpty() && preferences.isShowHistory()) {
-                    layoutRecentVideos.setVisibility(View.VISIBLE);
-                    recentAdapter.updateData(videos);
-                } else {
-                    layoutRecentVideos.setVisibility(View.GONE);
-                }
-
+                updateHistory();
                 updateModeUI();
 
                 if (!currentSearchQuery.isEmpty()) {
@@ -275,6 +308,28 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
         }
     }
 
+    /** Deletes the videos from the device, then any of the folders that are left empty. */
+    private void deleteForever(List<VideoItem> videos, List<String> folders) {
+        android.content.Context app = requireContext().getApplicationContext();
+        Executors.newSingleThreadExecutor().execute(() -> {
+            int failed = 0;
+            for (VideoItem v : videos) {
+                if (v.getPath() != null && !new java.io.File(v.getPath()).exists()) continue; // selected twice
+                if (!TrashManager.deleteForever(app, v)) failed++;
+            }
+            for (String path : folders) {
+                // delete() refuses a folder that still holds other files
+                if (path != null && !path.isEmpty()) new java.io.File(path).delete();
+            }
+            final int notDeleted = failed;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                Toast.makeText(app, notDeleted == 0 ? "Deleted" : notDeleted + " video(s) could not be deleted",
+                        Toast.LENGTH_SHORT).show();
+                loadData();
+            });
+        });
+    }
+
     public void deleteSelected() {
         int count = isAllVideosMode ? videoAdapter.getSelectedCount() : folderAdapter.getSelectedCount();
         if (count == 0) {
@@ -288,29 +343,22 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
         }
 
         new AlertDialog.Builder(requireContext(), R.style.Theme_ZevixPro_Dialog)
-                .setTitle("Move to Trash")
-                .setMessage("Move " + count + " selected item(s) to Trash? You can restore them within 30 days.")
-                .setPositiveButton("Move to Trash", (dialog, which) -> {
-                    Executors.newSingleThreadExecutor().execute(() -> {
-                        if (isAllVideosMode) {
-                            List<VideoItem> selected = videoAdapter.getSelectedVideos();
-                            for (VideoItem v : selected) {
-                                TrashManager.getInstance(requireContext()).moveToTrash(v);
-                            }
-                        } else {
-                            List<FolderItem> selected = folderAdapter.getSelectedFolders();
-                            for (FolderItem f : selected) {
-                                for (VideoItem v : f.getVideos()) {
-                                    TrashManager.getInstance(requireContext()).moveToTrash(v);
-                                }
-                            }
+                .setTitle("Delete permanently?")
+                .setMessage(count + (isAllVideosMode ? " selected video(s)" : " selected folder(s) and all videos in them")
+                        + " will be deleted from your device. This can't be undone.")
+                .setPositiveButton("Delete", (dialog, which) -> {
+                    List<VideoItem> videos = new ArrayList<>();
+                    List<String> folders = new ArrayList<>();
+                    if (isAllVideosMode) {
+                        videos.addAll(videoAdapter.getSelectedVideos());
+                    } else {
+                        for (FolderItem f : folderAdapter.getSelectedFolders()) {
+                            videos.addAll(f.getVideos());
+                            folders.add(f.getFolderPath());
                         }
-                        new Handler(Looper.getMainLooper()).post(() -> {
-                            Toast.makeText(getContext(), "Moved to Trash", Toast.LENGTH_SHORT).show();
-                            exitMultiSelectMode();
-                            loadData();
-                        });
-                    });
+                    }
+                    exitMultiSelectMode();
+                    deleteForever(videos, folders);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -327,13 +375,13 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
             if (isAllVideosMode) {
                 List<VideoItem> selected = videoAdapter.getSelectedVideos();
                 for (VideoItem v : selected) {
-                    PrivateVaultManager.moveToVault(requireContext(), v);
+                    PrivateVaultManager.moveToVault(appContext, v);
                 }
             } else {
                 List<FolderItem> selected = folderAdapter.getSelectedFolders();
                 for (FolderItem f : selected) {
                     for (VideoItem v : f.getVideos()) {
-                        PrivateVaultManager.moveToVault(requireContext(), v);
+                        PrivateVaultManager.moveToVault(appContext, v);
                     }
                 }
             }
@@ -370,75 +418,9 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
         startActivity(Intent.createChooser(share, "Share " + uris.size() + " videos"));
     }
 
-    public void addSelectedToPlaylist() {
-        List<VideoItem> items = new ArrayList<>();
-        if (isAllVideosMode) {
-            items.addAll(videoAdapter.getSelectedVideos());
-        } else {
-            for (FolderItem f : folderAdapter.getSelectedFolders()) {
-                items.addAll(f.getVideos());
-            }
-        }
-
-        if (items.isEmpty()) {
-            Toast.makeText(getContext(), "No items selected", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        List<String> playlists = PlaylistManager.getInstance(requireContext()).getPlaylistNames();
-        List<String> options = new ArrayList<>();
-        options.add("My Favorites");
-        options.addAll(playlists);
-        options.add("+ New Playlist");
-
-        String[] optArray = options.toArray(new String[0]);
-        new AlertDialog.Builder(requireContext(), R.style.Theme_ZevixPro_Dialog)
-                .setTitle("Add to Playlist")
-                .setItems(optArray, (dialog, which) -> {
-                    if (which == 0) {
-                        for (VideoItem v : items) preferences.addFavorite(v.getId());
-                        Toast.makeText(getContext(), "Added to My Favorites", Toast.LENGTH_SHORT).show();
-                        exitMultiSelectMode();
-                    } else if (which == optArray.length - 1) {
-                        showCreatePlaylistAndAddDialog(items);
-                    } else {
-                        String name = optArray[which];
-                        for (VideoItem v : items) {
-                            PlaylistManager.getInstance(requireContext()).addVideoToPlaylist(name, v.getId());
-                        }
-                        Toast.makeText(getContext(), "Added to " + name, Toast.LENGTH_SHORT).show();
-                        exitMultiSelectMode();
-                    }
-                })
-                .show();
-    }
-
-    private void showCreatePlaylistAndAddDialog(List<VideoItem> items) {
-        EditText et = new EditText(requireContext());
-        et.setHint("Playlist name");
-        et.setTextColor(getResources().getColor(R.color.white, requireContext().getTheme()));
-        et.setPadding(32, 24, 32, 24);
-
-        new AlertDialog.Builder(requireContext(), R.style.Theme_ZevixPro_Dialog)
-                .setTitle("New Playlist")
-                .setView(et)
-                .setPositiveButton("CREATE", (d, w) -> {
-                    String name = et.getText().toString().trim();
-                    if (!name.isEmpty()) {
-                        PlaylistManager.getInstance(requireContext()).createPlaylist(name);
-                        for (VideoItem v : items) {
-                            PlaylistManager.getInstance(requireContext()).addVideoToPlaylist(name, v.getId());
-                        }
-                        Toast.makeText(getContext(), "Created and added to " + name, Toast.LENGTH_SHORT).show();
-                        exitMultiSelectMode();
-                    }
-                })
-                .setNegativeButton("CANCEL", null)
-                .show();
-    }
-
     public void filter(String query) {
         this.currentSearchQuery = query != null ? query.trim().toLowerCase() : "";
+        if (currentSearchQuery.isEmpty() && !isAllVideosMode) return; // nothing searched: keep the folders
         if (!isAllVideosMode) {
             isAllVideosMode = true;
             updateModeUI();
@@ -481,8 +463,11 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
 
     @Override
     public void onFolderClick(FolderItem folder) {
+        preferences.markFolderSeen(folder.getFolderPath());
         Intent intent = new Intent(getContext(), FolderVideosActivity.class);
-        intent.putExtra("folder", folder);
+        // The folder screen loads its own videos; a full list could be too big for an Intent
+        intent.putExtra("folder", folder.getFolderPath().isEmpty() ? folder
+                : new FolderItem(folder.getFolderName(), folder.getFolderPath()));
         startActivity(intent);
     }
 
@@ -506,7 +491,7 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
             dialog.dismiss();
             Executors.newSingleThreadExecutor().execute(() -> {
                 for (VideoItem item : folder.getVideos()) {
-                    PrivateVaultManager.moveToVault(requireContext(), item);
+                    PrivateVaultManager.moveToVault(appContext, item);
                 }
                 new Handler(Looper.getMainLooper()).post(() -> {
                     Toast.makeText(getContext(), "Locked in Private Folder", Toast.LENGTH_SHORT).show();
@@ -565,19 +550,11 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
                 return;
             }
             new AlertDialog.Builder(requireContext(), R.style.Theme_ZevixPro_Dialog)
-                    .setTitle("Delete Folder")
-                    .setMessage("Are you sure you want to move folder '" + folder.getFolderName() + "' and its " + folder.getVideoCount() + " videos to Trash?")
-                    .setPositiveButton("Move to Trash", (d, which) -> {
-                        Executors.newSingleThreadExecutor().execute(() -> {
-                            for (VideoItem item : folder.getVideos()) {
-                                TrashManager.getInstance(requireContext()).moveToTrash(item);
-                            }
-                            new Handler(Looper.getMainLooper()).post(() -> {
-                                Toast.makeText(getContext(), "Moved to Trash", Toast.LENGTH_SHORT).show();
-                                loadData();
-                            });
-                        });
-                    })
+                    .setTitle("Delete permanently?")
+                    .setMessage("All " + folder.getVideoCount() + " videos in '" + folder.getFolderName()
+                            + "' will be deleted from your device. This can't be undone.")
+                    .setPositiveButton("Delete", (d, which) -> deleteForever(new ArrayList<>(folder.getVideos()),
+                            java.util.Collections.singletonList(folder.getFolderPath())))
                     .setNegativeButton("Cancel", null)
                     .show();
         });
@@ -597,9 +574,7 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
 
     @Override
     public void onVideoClick(VideoItem video, int position, List<VideoItem> currentList) {
-        Intent intent = new Intent(getContext(), PlayerActivity.class);
-        intent.putExtra(PlayerActivity.EXTRA_PLAYLIST, (Serializable) currentList);
-        intent.putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, position);
+        Intent intent = PlayerActivity.createIntent(getContext(), currentList, position);
         startActivity(intent);
     }
 
@@ -622,7 +597,7 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
         sheet.findViewById(R.id.action_lock).setOnClickListener(v -> {
             dialog.dismiss();
             Executors.newSingleThreadExecutor().execute(() -> {
-                boolean moved = PrivateVaultManager.moveToVault(requireContext(), video);
+                boolean moved = PrivateVaultManager.moveToVault(appContext, video);
                 new Handler(Looper.getMainLooper()).post(() -> {
                     if (moved) {
                         Toast.makeText(getContext(), "Moved to Private Folder", Toast.LENGTH_SHORT).show();
@@ -675,13 +650,10 @@ public class VideoMainFragment extends Fragment implements VideoAdapter.OnVideoC
                 return;
             }
             new AlertDialog.Builder(requireContext(), R.style.Theme_ZevixPro_Dialog)
-                    .setTitle("Move to Trash")
-                    .setMessage("Move '" + video.getTitle() + "' to Trash? You can restore it within 30 days.")
-                    .setPositiveButton("Move to Trash", (d, which) -> {
-                        TrashManager.getInstance(requireContext()).moveToTrash(video);
-                        Toast.makeText(getContext(), "Moved to Trash", Toast.LENGTH_SHORT).show();
-                        loadData();
-                    })
+                    .setTitle("Delete permanently?")
+                    .setMessage("'" + video.getTitle() + "' will be deleted from your device. This can't be undone.")
+                    .setPositiveButton("Delete", (d, which) -> deleteForever(
+                            java.util.Collections.singletonList(video), new ArrayList<>()))
                     .setNegativeButton("Cancel", null)
                     .show();
         });

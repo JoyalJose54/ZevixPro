@@ -75,10 +75,10 @@
         android:drawablePadding="16dp"
         android:gravity="center_vertical"
         android:paddingHorizontal="20dp"
-        android:text="Add to playlist"
+        android:text="Add to Favorites"
         android:textColor="#ffffff"
         android:textSize="15sp"
-        app:drawableStartCompat="@drawable/ic_menu_add_to_playlist"
+        app:drawableStartCompat="@drawable/ic_favorite"
         app:drawableTint="@color/white" />
 
     <!-- 4. Delete -->

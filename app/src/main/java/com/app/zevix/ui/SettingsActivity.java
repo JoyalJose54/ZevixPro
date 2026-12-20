@@ -142,13 +142,14 @@ public class SettingsActivity extends AppCompatActivity {
         header("SUBTITLE");
         toggle("Enable subtitles", "Show subtitles when a video has them",
                 p.isSubtitleEnabled(), p::setSubtitleEnabled);
+        String[] rendering = {"Keep the built-in style", "Use my subtitle style"};
+        choice("Subtitle rendering", rendering, p.isSubtitleBuiltInStyle() ? 0 : 1,
+                i -> p.setSubtitleBuiltInStyle(i == 0));
+        toggle("Remember subtitle customization", "Remember subtitle size, color and position for all videos",
+                p.isRememberSubtitleStyle(), p::setRememberSubtitleStyle);
 
-        // ---- Audio & Music ----
-        header("AUDIO & MUSIC");
-        toggle("Show music", "Show the Music tab and music player", p.isShowMusic(), v -> {
-            p.setShowMusic(v);
-            setResult(RESULT_LIBRARY_CHANGED);
-        });
+        // ---- Audio ----
+        header("AUDIO");
         action("Equalizer", "Bass boost, virtualizer, presets", v -> startActivity(new Intent(this, EqualizerActivity.class)));
 
         // ---- General ----

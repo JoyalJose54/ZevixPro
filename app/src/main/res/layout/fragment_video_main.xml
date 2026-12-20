@@ -33,6 +33,18 @@
                     android:paddingEnd="14dp"
                     android:paddingBottom="10dp">
 
+                    <!-- History Chip: shows / hides recently played videos -->
+                    <ImageView
+                        android:id="@+id/chip_history"
+                        android:layout_width="40dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip_promoter"
+                        android:contentDescription="History"
+                        android:padding="9dp"
+                        android:src="@drawable/ic_history"
+                        app:tint="@color/text_secondary" />
+
                     <!-- All Videos / All Folders Toggle Chip -->
                     <LinearLayout
                         android:id="@+id/chip_all_videos"
@@ -63,6 +75,35 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- Trash Chip -->
+                    <LinearLayout
+                        android:id="@+id/chip_trash"
+                        android:visibility="gone"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_chip_promoter"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="14dp">
+
+                        <ImageView
+                            android:layout_width="16dp"
+                            android:layout_height="16dp"
+                            android:src="@drawable/icon_trash_fill"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="Trash"
+                            android:textColor="@color/white"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
                     <!-- Privacy Chip -->
                     <LinearLayout
                         android:id="@+id/chip_privacy"
@@ -87,34 +128,6 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="6dp"
                             android:text="Privacy"
-                            android:textColor="@color/white"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <!-- Trash Chip -->
-                    <LinearLayout
-                        android:id="@+id/chip_trash"
-                        android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:layout_marginStart="8dp"
-                        android:background="@drawable/bg_chip_promoter"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="14dp">
-
-                        <ImageView
-                            android:layout_width="16dp"
-                            android:layout_height="16dp"
-                            android:src="@drawable/icon_trash_fill"
-                            app:tint="@color/text_secondary" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="6dp"
-                            android:text="Trash"
                             android:textColor="@color/white"
                             android:textSize="13sp" />
                     </LinearLayout>

@@ -12,6 +12,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.app.zevix.R;
+import com.app.zevix.data.PlaybackPreferences;
 import com.app.zevix.model.FolderItem;
 
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ public class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.FolderView
     }
 
     private final Context context;
+    private final PlaybackPreferences preferences;
     private List<FolderItem> folderList;
     private final OnFolderClickListener listener;
     private OnSelectionChangeListener selectionChangeListener;
@@ -40,6 +42,7 @@ public class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.FolderView
 
     public FolderAdapter(Context context, List<FolderItem> folderList, OnFolderClickListener listener) {
         this.context = context;
+        this.preferences = new PlaybackPreferences(context);
         this.folderList = folderList != null ? folderList : new ArrayList<>();
         this.listener = listener;
     }
@@ -128,21 +131,7 @@ public class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.FolderView
         int count = folder.getVideoCount();
         holder.tvVideoCountBadge.setText(String.valueOf(count));
 
-        // Display NEW badge if folder has recent videos
-        if (folder.getVideos() != null && !folder.getVideos().isEmpty()) {
-            long now = System.currentTimeMillis();
-            long day7 = 7L * 24 * 60 * 60 * 1000;
-            boolean hasNew = false;
-            for (com.app.zevix.model.VideoItem vi : folder.getVideos()) {
-                if (now - vi.getDateAdded() < day7) {
-                    hasNew = true;
-                    break;
-                }
-            }
-            holder.tvFolderNewBadge.setVisibility(hasNew ? View.VISIBLE : View.GONE);
-        } else {
-            holder.tvFolderNewBadge.setVisibility(View.GONE);
-        }
+        holder.tvFolderNewBadge.setVisibility(preferences.isFolderNew(folder) ? View.VISIBLE : View.GONE);
 
         if (folder.getFolderName().equalsIgnoreCase("Recent Added") || folder.getFolderName().equalsIgnoreCase("Recently Added")) {
             holder.ivFolderIcon.setImageResource(R.drawable.ic_folder_recent);

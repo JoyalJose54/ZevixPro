@@ -36,7 +36,6 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -473,9 +472,7 @@ public class FileProtectionActivity extends AppCompatActivity implements VideoAd
 
     @Override
     public void onVideoClick(VideoItem video, int position, List<VideoItem> currentList) {
-        Intent intent = new Intent(this, PlayerActivity.class);
-        intent.putExtra(PlayerActivity.EXTRA_PLAYLIST, (Serializable) currentList);
-        intent.putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, position);
+        Intent intent = PlayerActivity.createIntent(this, currentList, position);
         startActivity(intent);
     }
 

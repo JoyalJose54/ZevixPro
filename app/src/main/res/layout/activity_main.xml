@@ -263,6 +263,7 @@
 
     <View
         android:id="@+id/divider_bottom"
+        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="@color/divider_line"
@@ -271,6 +272,7 @@
     <!-- Bottom Tab Navigation -->
     <LinearLayout
         android:id="@+id/bottom_tab"
+        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:background="@color/colorPrimary"

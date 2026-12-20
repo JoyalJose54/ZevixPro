@@ -23,7 +23,6 @@ import com.app.zevix.adapter.VideoAdapter;
 import com.app.zevix.data.AppLockManager;
 import com.app.zevix.data.MediaStoreRepository;
 import com.app.zevix.data.PlaybackPreferences;
-import com.app.zevix.data.PlaylistManager;
 import com.app.zevix.data.PrivateVaultManager;
 import com.app.zevix.data.TrashManager;
 import com.app.zevix.model.FolderItem;
@@ -32,7 +31,6 @@ import com.app.zevix.utils.FormatUtils;
 import com.app.zevix.utils.PermissionHelper;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
-import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -149,8 +147,19 @@ public class FolderVideosActivity extends AppCompatActivity implements VideoAdap
             return;
         }
         if (adapter != null) {
+            // Videos deleted inside the player
+            if (videoList != null && videoList.removeIf(v -> v.getPath() != null && !new java.io.File(v.getPath()).exists())) {
+                showFolderTotals();
+            }
             adapter.notifyDataSetChanged();
         }
+    }
+
+    private void showFolderTotals() {
+        long totalSize = 0;
+        for (VideoItem v : videoList) totalSize += v.getSize();
+        tvFolderCount.setText(videoList.size() + " VIDEOS  " + FormatUtils.formatFileSize(totalSize));
+        tvEmpty.setVisibility(videoList.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -261,26 +270,31 @@ public class FolderVideosActivity extends AppCompatActivity implements VideoAdap
             return;
         }
         new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
-                .setTitle("Delete " + selected.size() + " video(s)?")
-                .setMessage("Moved to Trash. Files will be deleted permanently after 30 days.")
+                .setTitle("Delete " + selected.size() + " video(s) permanently?")
+                .setMessage("They will be deleted from your device. This can't be undone.")
                 .setPositiveButton("Delete", (dialog, which) -> {
-                    int count = 0;
-                    for (VideoItem item : selected) {
-                        if (TrashManager.getInstance(this).moveToTrash(item)) {
-                            count++;
-                            videoList.remove(item);
-                        }
-                    }
-                    adapter.notifyDataSetChanged();
-                    long totalSize = 0;
-                    for (VideoItem v : videoList) totalSize += v.getSize();
-                    tvFolderCount.setText(videoList.size() + " VIDEOS  " + FormatUtils.formatFileSize(totalSize));
-                    tvEmpty.setVisibility(videoList.isEmpty() ? View.VISIBLE : View.GONE);
-                    Toast.makeText(this, count + " item(s) moved to Trash", Toast.LENGTH_SHORT).show();
                     exitSelectMode();
+                    deleteForever(selected);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void deleteForever(List<VideoItem> videos) {
+        android.content.Context app = getApplicationContext();
+        java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+            List<VideoItem> deleted = new ArrayList<>();
+            for (VideoItem item : videos) {
+                if (TrashManager.deleteForever(app, item)) deleted.add(item);
+            }
+            runOnUiThread(() -> {
+                videoList.removeAll(deleted);
+                adapter.notifyDataSetChanged();
+                showFolderTotals();
+                int failed = videos.size() - deleted.size();
+                Toast.makeText(app, failed == 0 ? "Deleted" : failed + " video(s) could not be deleted", Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     private void lockSelectedVideosToVault() {
@@ -314,7 +328,7 @@ public class FolderVideosActivity extends AppCompatActivity implements VideoAdap
 
     private void showSelectMoreMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
-        popup.getMenu().add(0, 1, 0, "Add to playlist");
+        popup.getMenu().add(0, 1, 0, "Add to Favorites");
         popup.getMenu().add(0, 2, 1, "Share");
         popup.getMenu().add(0, 3, 2, "Properties");
 
@@ -327,8 +341,9 @@ public class FolderVideosActivity extends AppCompatActivity implements VideoAdap
 
             int id = item.getItemId();
             if (id == 1) {
-                // Add to playlist
-                showAddToPlaylistDialog(selected);
+                for (VideoItem v : selected) preferences.addFavorite(v.getId());
+                Toast.makeText(this, "Added to My Favorites", Toast.LENGTH_SHORT).show();
+                exitSelectMode();
                 return true;
             } else if (id == 2) {
                 // Share
@@ -346,59 +361,6 @@ public class FolderVideosActivity extends AppCompatActivity implements VideoAdap
             return false;
         });
         popup.show();
-    }
-
-    private void showAddToPlaylistDialog(List<VideoItem> items) {
-        List<String> playlists = PlaylistManager.getInstance(this).getPlaylistNames();
-        List<String> options = new ArrayList<>();
-        options.add("My Favorites");
-        options.addAll(playlists);
-        options.add("+ New Playlist");
-
-        String[] optArray = options.toArray(new String[0]);
-        new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
-                .setTitle("Add to Playlist")
-                .setItems(optArray, (dialog, which) -> {
-                    if (which == 0) {
-                        for (VideoItem v : items) preferences.addFavorite(v.getId());
-                        Toast.makeText(this, "Added to My Favorites", Toast.LENGTH_SHORT).show();
-                        exitSelectMode();
-                    } else if (which == optArray.length - 1) {
-                        showCreatePlaylistAndAddDialog(items);
-                    } else {
-                        String name = optArray[which];
-                        for (VideoItem v : items) {
-                            PlaylistManager.getInstance(this).addVideoToPlaylist(name, v.getId());
-                        }
-                        Toast.makeText(this, "Added to " + name, Toast.LENGTH_SHORT).show();
-                        exitSelectMode();
-                    }
-                })
-                .show();
-    }
-
-    private void showCreatePlaylistAndAddDialog(List<VideoItem> items) {
-        EditText et = new EditText(this);
-        et.setHint("Playlist name");
-        et.setTextColor(getResources().getColor(R.color.white, getTheme()));
-        et.setPadding(32, 24, 32, 24);
-
-        new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
-                .setTitle("New Playlist")
-                .setView(et)
-                .setPositiveButton("CREATE", (d, w) -> {
-                    String name = et.getText().toString().trim();
-                    if (!name.isEmpty()) {
-                        PlaylistManager.getInstance(this).createPlaylist(name);
-                        for (VideoItem v : items) {
-                            PlaylistManager.getInstance(this).addVideoToPlaylist(name, v.getId());
-                        }
-                        Toast.makeText(this, "Created and added to " + name, Toast.LENGTH_SHORT).show();
-                        exitSelectMode();
-                    }
-                })
-                .setNegativeButton("CANCEL", null)
-                .show();
     }
 
     private void shareSelectedVideos(List<VideoItem> selected) {
@@ -433,9 +395,7 @@ public class FolderVideosActivity extends AppCompatActivity implements VideoAdap
 
     @Override
     public void onVideoClick(VideoItem video, int position, List<VideoItem> currentList) {
-        Intent intent = new Intent(this, PlayerActivity.class);
-        intent.putExtra(PlayerActivity.EXTRA_PLAYLIST, (Serializable) currentList);
-        intent.putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, position);
+        Intent intent = PlayerActivity.createIntent(this, currentList, position);
         startActivity(intent);
     }
 
@@ -508,19 +468,9 @@ public class FolderVideosActivity extends AppCompatActivity implements VideoAdap
                 return;
             }
             new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
-                    .setTitle("Move to Trash")
-                    .setMessage("Move '" + video.getTitle() + "' to Trash? You can restore it within 30 days.")
-                    .setPositiveButton("Move to Trash", (d, which) -> {
-                        boolean ok = TrashManager.getInstance(this).moveToTrash(video);
-                        if (ok) {
-                            videoList.remove(video);
-                            adapter.notifyDataSetChanged();
-                            tvFolderCount.setText(videoList.size() + " VIDEOS  " + FormatUtils.formatFileSize(currentFolder.getTotalSize()));
-                            Toast.makeText(this, "Moved to Trash", Toast.LENGTH_SHORT).show();
-                        } else {
-                            Toast.makeText(this, "Failed to move to Trash", Toast.LENGTH_SHORT).show();
-                        }
-                    })
+                    .setTitle("Delete permanently?")
+                    .setMessage("'" + video.getTitle() + "' will be deleted from your device. This can't be undone.")
+                    .setPositiveButton("Delete", (d, which) -> deleteForever(java.util.Collections.singletonList(video)))
                     .setNegativeButton("Cancel", null)
                     .show();
         });

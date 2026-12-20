@@ -25,7 +25,6 @@ import com.app.zevix.model.VideoItem;
 import com.app.zevix.utils.FormatUtils;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
-import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -133,9 +132,7 @@ public class PrivateVaultActivity extends AppCompatActivity implements VideoAdap
 
     @Override
     public void onVideoClick(VideoItem video, int position, List<VideoItem> currentList) {
-        Intent intent = new Intent(this, PlayerActivity.class);
-        intent.putExtra(PlayerActivity.EXTRA_PLAYLIST, (Serializable) currentList);
-        intent.putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, position);
+        Intent intent = PlayerActivity.createIntent(this, currentList, position);
         startActivity(intent);
     }
 

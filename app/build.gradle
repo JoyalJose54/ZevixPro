@@ -16,8 +16,25 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Filled in by install_android_release.bat; the key and password are never stored here.
+    def releaseKeyFile = System.getenv('ZEVIX_KEY_FILE')
+
+    signingConfigs {
+        if (releaseKeyFile) {
+            release {
+                storeFile file(releaseKeyFile)
+                storePassword System.getenv('ZEVIX_KEY_PASSWORD')
+                keyAlias System.getenv('ZEVIX_KEY_ALIAS')
+                keyPassword System.getenv('ZEVIX_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseKeyFile) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

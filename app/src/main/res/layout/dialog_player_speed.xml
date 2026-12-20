@@ -51,8 +51,8 @@
                 android:layout_gravity="center_horizontal"
                 android:layout_marginTop="8dp"
                 android:text="1.00x"
-                android:textColor="@color/accent_color"
-                android:textSize="24sp"
+                android:textColor="@color/white"
+                android:textSize="20sp"
                 android:textStyle="bold" />
 
             <!-- Seekbar with min/max labels -->
@@ -66,7 +66,7 @@
                     android:id="@+id/speed_seekbar"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:max="100"
+                    android:max="200"
                     android:progress="20"
                     android:progressDrawable="@drawable/player_seekbar_progress"
                     android:thumb="@drawable/player_seekbar_thumb" />
@@ -87,7 +87,7 @@
                     android:layout_below="@id/speed_seekbar"
                     android:layout_alignParentEnd="true"
                     android:layout_marginTop="4dp"
-                    android:text="4.0"
+                    android:text="8.0"
                     android:textColor="#99ffffff"
                     android:textSize="11sp" />
             </RelativeLayout>
@@ -104,10 +104,10 @@
                 <TextView
                     android:id="@+id/speed_text_025"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_columnWeight="1"
                     android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
+                    android:background="@drawable/bg_2a2a2a_btn20"
                     android:gravity="center"
                     android:text="0.25x"
                     android:textColor="@color/white"
@@ -116,10 +116,10 @@
                 <TextView
                     android:id="@+id/speed_text_050"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_columnWeight="1"
                     android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
+                    android:background="@drawable/bg_2a2a2a_btn20"
                     android:gravity="center"
                     android:text="0.5x"
                     android:textColor="@color/white"
@@ -128,22 +128,22 @@
                 <TextView
                     android:id="@+id/speed_text_100"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_columnWeight="1"
                     android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
+                    android:background="@drawable/bg_2a2a2a_btn20"
                     android:gravity="center"
-                    android:text="1.0x"
+                    android:text="1x"
                     android:textColor="@color/white"
                     android:textSize="13sp" />
 
                 <TextView
                     android:id="@+id/speed_text_125"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_columnWeight="1"
                     android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
+                    android:background="@drawable/bg_2a2a2a_btn20"
                     android:gravity="center"
                     android:text="1.25x"
                     android:textColor="@color/white"
@@ -152,10 +152,10 @@
                 <TextView
                     android:id="@+id/speed_text_150"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_columnWeight="1"
                     android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
+                    android:background="@drawable/bg_2a2a2a_btn20"
                     android:gravity="center"
                     android:text="1.5x"
                     android:textColor="@color/white"
@@ -164,39 +164,142 @@
                 <TextView
                     android:id="@+id/speed_text_200"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_columnWeight="1"
                     android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
+                    android:background="@drawable/bg_2a2a2a_btn20"
                     android:gravity="center"
                     android:text="2x"
                     android:textColor="@color/white"
                     android:textSize="13sp" />
 
                 <TextView
-                    android:id="@+id/speed_text_300"
-                    android:layout_width="0dp"
-                    android:layout_height="40dp"
-                    android:layout_columnWeight="1"
-                    android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
-                    android:gravity="center"
-                    android:text="3x"
-                    android:textColor="@color/white"
-                    android:textSize="13sp" />
-
-                <TextView
                     android:id="@+id/speed_text_400"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_columnWeight="1"
                     android:layout_margin="4dp"
-                    android:background="@drawable/bg_common_btn_light"
+                    android:background="@drawable/bg_2a2a2a_btn20"
                     android:gravity="center"
                     android:text="4x"
                     android:textColor="@color/white"
                     android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/speed_text_800"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_columnWeight="1"
+                    android:layout_margin="4dp"
+                    android:background="@drawable/bg_2a2a2a_btn20"
+                    android:gravity="center"
+                    android:text="8x"
+                    android:textColor="@color/white"
+                    android:textSize="13sp" />
             </GridLayout>
+
+            <!-- Advanced settings (expandable) -->
+            <LinearLayout
+                android:id="@+id/row_speed_advanced"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="16dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="16dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Advanced settings"
+                    android:textColor="@color/white"
+                    android:textSize="15sp" />
+
+                <ImageView
+                    android:id="@+id/iv_speed_advanced"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:rotation="270"
+                    android:src="@drawable/ic_back" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/layout_speed_advanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Remember speed"
+                            android:textColor="@color/white"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Use this speed for all videos"
+                            android:textColor="#99ffffff"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/sw_remember_speed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Skip silence"
+                            android:textColor="@color/white"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Jump over silent parts while playing"
+                            android:textColor="#99ffffff"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/sw_skip_silence"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </LinearLayout>

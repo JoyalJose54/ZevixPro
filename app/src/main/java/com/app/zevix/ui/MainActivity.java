@@ -122,7 +122,7 @@ public class MainActivity extends AppCompatActivity {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return;
         new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
                 .setTitle("Storage Access Required")
-                .setMessage("To permanently delete files from your device, move items to Trash, and clean storage, please grant All Files Access.")
+                .setMessage("To delete files from your device and use the private folder, please grant All Files Access.")
                 .setPositiveButton("Grant Access", (dialog, which) -> {
                     PermissionHelper.requestFullStorageAccess(this);
                 })
@@ -228,15 +228,11 @@ public class MainActivity extends AppCompatActivity {
         btnMultiMore.setOnClickListener(v -> {
             PopupMenu popup = new PopupMenu(this, btnMultiMore);
             popup.getMenu().add(0, 1, 0, "Select All");
-            popup.getMenu().add(0, 2, 1, "Add to playlist");
             popup.getMenu().add(0, 3, 2, "Share");
             popup.setOnMenuItemClickListener(item -> {
                 switch (item.getItemId()) {
                     case 1:
                         if (videoFragment != null) videoFragment.selectAll();
-                        return true;
-                    case 2:
-                        if (videoFragment != null) videoFragment.addSelectedToPlaylist();
                         return true;
                     case 3:
                         if (videoFragment != null) videoFragment.shareSelected();
@@ -346,10 +342,10 @@ public class MainActivity extends AppCompatActivity {
     private void showMoreMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(0, 1, 0, "Select");
-        popup.getMenu().add(0, 2, 1, "Network Stream");
-        popup.getMenu().add(0, 4, 2, "Refresh");
-        popup.getMenu().add(0, 5, 3, "Equalizer");
-        popup.getMenu().add(0, 7, 4, "Theme");
+        popup.getMenu().add(0, 2, 1, "My Favorites");
+        popup.getMenu().add(0, 7, 2, "Theme");
+        popup.getMenu().add(0, 4, 3, "Refresh");
+        popup.getMenu().add(0, 5, 4, "Equalizer");
         popup.getMenu().add(0, 6, 5, "Settings");
 
         popup.setOnMenuItemClickListener(item -> {
@@ -360,7 +356,10 @@ public class MainActivity extends AppCompatActivity {
                     }
                     return true;
                 case 2:
-                    showNetworkStreamDialog();
+                    Intent favorites = new Intent(this, PlaylistDetailActivity.class);
+                    favorites.putExtra(PlaylistDetailActivity.EXTRA_PLAYLIST_TYPE, PlaylistDetailActivity.TYPE_FAVORITES);
+                    favorites.putExtra(PlaylistDetailActivity.EXTRA_PLAYLIST_NAME, "My Favorites");
+                    startActivity(favorites);
                     return true;
                 case 4:
                     if (currentTab == 0 && videoFragment != null) videoFragment.loadData();
@@ -380,30 +379,6 @@ public class MainActivity extends AppCompatActivity {
             return false;
         });
         popup.show();
-    }
-
-    private void showNetworkStreamDialog() {
-        EditText etUrl = new EditText(this);
-        etUrl.setHint("http://, https://, rtsp://, hls url");
-        etUrl.setText("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4");
-        etUrl.setSelectAllOnFocus(true);
-        etUrl.setTextColor(getResources().getColor(R.color.white, getTheme()));
-        etUrl.setPadding(32, 24, 32, 24);
-
-        new androidx.appcompat.app.AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
-                .setTitle("Network Stream")
-                .setMessage("Enter video stream URL to play online:")
-                .setView(etUrl)
-                .setPositiveButton("Play", (dialog, which) -> {
-                    String url = etUrl.getText().toString().trim();
-                    if (!url.isEmpty()) {
-                        Intent intent = new Intent(this, PlayerActivity.class);
-                        intent.setData(android.net.Uri.parse(url));
-                        startActivity(intent);
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
     }
 
     private void initAudioPlayer() {

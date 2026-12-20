@@ -48,7 +48,9 @@ public class FoldersFragment extends Fragment {
             @Override
             public void onFolderClick(FolderItem folder) {
                 Intent intent = new Intent(getContext(), FolderVideosActivity.class);
-                intent.putExtra("folder", folder);
+                // The folder screen loads its own videos; a full list could be too big for an Intent
+        intent.putExtra("folder", folder.getFolderPath().isEmpty() ? folder
+                : new FolderItem(folder.getFolderName(), folder.getFolderPath()));
                 startActivity(intent);
             }
 
@@ -67,9 +69,10 @@ public class FoldersFragment extends Fragment {
     public void loadFolders() {
         if (getContext() == null) return;
         swipeRefresh.setRefreshing(true);
+        android.content.Context app = requireContext().getApplicationContext();
         Executors.newSingleThreadExecutor().execute(() -> {
             int sortOrder = preferences.getSortOrder();
-            List<FolderItem> folders = MediaStoreRepository.getAllFolders(requireContext(), sortOrder);
+            List<FolderItem> folders = MediaStoreRepository.getAllFolders(app, sortOrder);
             new Handler(Looper.getMainLooper()).post(() -> {
                 swipeRefresh.setRefreshing(false);
                 adapter.updateData(folders);

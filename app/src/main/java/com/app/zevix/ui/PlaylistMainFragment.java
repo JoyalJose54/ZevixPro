@@ -25,7 +25,6 @@ import com.app.zevix.data.PlaybackPreferences;
 import com.app.zevix.data.PlaylistManager;
 import com.app.zevix.model.VideoItem;
 
-import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -184,9 +183,7 @@ public class PlaylistMainFragment extends Fragment {
             Toast.makeText(getContext(), "Playlist is empty", Toast.LENGTH_SHORT).show();
             return;
         }
-        Intent intent = new Intent(getContext(), PlayerActivity.class);
-        intent.putExtra(PlayerActivity.EXTRA_PLAYLIST, (Serializable) plVideos);
-        intent.putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, 0);
+        Intent intent = PlayerActivity.createIntent(getContext(), plVideos, 0);
         startActivity(intent);
     }
 

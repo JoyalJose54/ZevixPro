@@ -26,7 +26,6 @@ import com.app.zevix.data.PlaybackPreferences;
 import com.app.zevix.model.VideoItem;
 import com.app.zevix.utils.FormatUtils;
 
-import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -64,9 +63,10 @@ public class VideosFragment extends Fragment implements VideoAdapter.OnVideoClic
     public void loadVideos() {
         if (getContext() == null) return;
         swipeRefresh.setRefreshing(true);
+        android.content.Context app = requireContext().getApplicationContext();
         Executors.newSingleThreadExecutor().execute(() -> {
             int sortOrder = preferences.getSortOrder();
-            List<VideoItem> videos = MediaStoreRepository.getAllVideos(requireContext(), sortOrder);
+            List<VideoItem> videos = MediaStoreRepository.getAllVideos(app, sortOrder);
             new Handler(Looper.getMainLooper()).post(() -> {
                 swipeRefresh.setRefreshing(false);
                 fullVideoList = videos;
@@ -98,9 +98,7 @@ public class VideosFragment extends Fragment implements VideoAdapter.OnVideoClic
 
     @Override
     public void onVideoClick(VideoItem video, int position, List<VideoItem> currentList) {
-        Intent intent = new Intent(getContext(), PlayerActivity.class);
-        intent.putExtra(PlayerActivity.EXTRA_PLAYLIST, (Serializable) currentList);
-        intent.putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, position);
+        Intent intent = PlayerActivity.createIntent(getContext(), currentList, position);
         startActivity(intent);
     }
 

@@ -301,7 +301,7 @@ public class PlaybackPreferences {
     }
 
     public int getRepeatMode() {
-        return prefs.getInt("player_repeat_mode", 2); // default: REPEAT_MODE_ALL = 2
+        return prefs.getInt("player_repeat_mode", 0); // default: Sequence (stop after the last video)
     }
 
     public void setRepeatMode(int mode) {
@@ -431,5 +431,90 @@ public class PlaybackPreferences {
             sb.append(m[0]).append('|').append(m[1].replace('\n', ' '));
         }
         prefs.edit().putString(bookmarkKey(path), sb.toString()).apply();
+    }
+
+    // ------------------------------------------------------------------
+    // Visual enhancer, shuffle, speed extras
+    // ------------------------------------------------------------------
+
+    public int getEnhancerPreset() { return prefs.getInt("enhancer_preset", 0); }
+    public void setEnhancerPreset(int v) { prefs.edit().putInt("enhancer_preset", v).apply(); }
+    public boolean isEnhancerForAll() { return prefs.getBoolean("enhancer_for_all", false); }
+    public void setEnhancerForAll(boolean v) { prefs.edit().putBoolean("enhancer_for_all", v).apply(); }
+
+    public boolean isShuffle() { return prefs.getBoolean("player_shuffle", false); }
+    public void setShuffle(boolean v) { prefs.edit().putBoolean("player_shuffle", v).apply(); }
+
+    public boolean isSkipSilence() { return prefs.getBoolean("skip_silence", false); }
+    public void setSkipSilence(boolean v) { prefs.edit().putBoolean("skip_silence", v).apply(); }
+
+    // ------------------------------------------------------------------
+    // Subtitle style
+    // ------------------------------------------------------------------
+
+    /** true: keep the style stored in the subtitle file; false: always use the user's style. */
+    public boolean isSubtitleBuiltInStyle() { return prefs.getBoolean("sub_builtin_style", true); }
+    public void setSubtitleBuiltInStyle(boolean v) { prefs.edit().putBoolean("sub_builtin_style", v).apply(); }
+
+    public boolean isRememberSubtitleStyle() { return prefs.getBoolean("sub_remember_style", false); }
+    public void setRememberSubtitleStyle(boolean v) { prefs.edit().putBoolean("sub_remember_style", v).apply(); }
+
+    public int getSubtitleSize() { return prefs.getInt("sub_size", 100); }
+    public void setSubtitleSize(int percent) { prefs.edit().putInt("sub_size", percent).apply(); }
+    public int getSubtitlePosition() { return prefs.getInt("sub_position", 8); }
+    public void setSubtitlePosition(int percent) { prefs.edit().putInt("sub_position", percent).apply(); }
+    public int getSubtitleColor() { return prefs.getInt("sub_color", 0xFFFFFFFF); }
+    public void setSubtitleColor(int color) { prefs.edit().putInt("sub_color", color).apply(); }
+    public boolean isSubtitleBackground() { return prefs.getBoolean("sub_background", false); }
+    public void setSubtitleBackground(boolean v) { prefs.edit().putBoolean("sub_background", v).apply(); }
+
+    public void resetSubtitleStyle() {
+        prefs.edit().remove("sub_size").remove("sub_position").remove("sub_color").remove("sub_background").apply();
+    }
+
+    // ------------------------------------------------------------------
+    // Watch history (home screen)
+    // ------------------------------------------------------------------
+
+    public void markPlayed(String path) {
+        if (path != null && !path.isEmpty()) {
+            prefs.edit().putLong("last_played_" + path, System.currentTimeMillis()).apply();
+        }
+    }
+
+    /** Time the video was last opened, or 0 if never. */
+    public long getLastPlayed(String path) {
+        return path == null ? 0 : prefs.getLong("last_played_" + path, 0);
+    }
+
+    // ------------------------------------------------------------------
+    // "NEW" folders on the home screen
+    // ------------------------------------------------------------------
+
+    /** First run only: folders already on the phone are not new. */
+    public void rememberExistingFolders(java.util.List<com.app.zevix.model.FolderItem> folders) {
+        if (folders.isEmpty() || prefs.getBoolean("folders_remembered", false)) return;
+        long now = System.currentTimeMillis() / 1000;
+        SharedPreferences.Editor editor = prefs.edit();
+        for (com.app.zevix.model.FolderItem folder : folders) {
+            editor.putLong("folder_seen_" + folder.getFolderPath(), now);
+        }
+        editor.putBoolean("folders_remembered", true).apply();
+    }
+
+    public void markFolderSeen(String folderPath) {
+        if (folderPath == null || folderPath.isEmpty()) return;
+        prefs.edit().putLong("folder_seen_" + folderPath, System.currentTimeMillis() / 1000).apply();
+    }
+
+    /** New folder, or a folder that got videos since it was last opened. */
+    public boolean isFolderNew(com.app.zevix.model.FolderItem folder) {
+        if (folder.getFolderPath().isEmpty()) return false; // "Recent Added" isn't a real folder
+        long seen = prefs.getLong("folder_seen_" + folder.getFolderPath(), -1);
+        if (seen < 0) return true;
+        for (com.app.zevix.model.VideoItem video : folder.getVideos()) {
+            if (video.getDateAdded() > seen) return true; // both in seconds
+        }
+        return false;
     }
 }

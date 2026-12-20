@@ -166,30 +166,6 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- 7. Properties / Info -->
-            <LinearLayout
-                android:id="@+id/menu_properties"
-                android:layout_width="0dp"
-                android:layout_height="80dp"
-                android:layout_columnWeight="1"
-                android:background="?android:attr/selectableItemBackground"
-                android:gravity="center"
-                android:orientation="vertical">
-
-                <ImageView
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:src="@drawable/ic_menu_info" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="@string/properties"
-                    android:textColor="@color/white"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
             <!-- Bookmark (save / jump to positions) -->
             <LinearLayout
                 android:id="@+id/menu_bookmark"
@@ -355,7 +331,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="@string/night_mode"
+                    android:text="Visual Enhancer"
                     android:textColor="@color/white"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -610,6 +586,18 @@
             android:button="@drawable/selector_check_box"
             android:paddingStart="10dp"
             android:text="@string/screenshot"
+            android:textColor="@color/white"
+            android:textSize="14sp" />
+
+        <!-- Properties -->
+        <TextView
+            android:id="@+id/menu_properties"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:text="@string/properties"
             android:textColor="@color/white"
             android:textSize="14sp" />
 

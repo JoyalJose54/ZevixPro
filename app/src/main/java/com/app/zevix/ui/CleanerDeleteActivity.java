@@ -93,7 +93,7 @@ public class CleanerDeleteActivity extends AppCompatActivity {
             }
             new AlertDialog.Builder(this, R.style.Theme_ZevixPro_Dialog)
                     .setTitle("Clean Files")
-                    .setMessage("Move " + selected.size() + " file(s) to Trash? You can restore them anytime within 30 days.")
+                    .setMessage(selected.size() + " file(s) will be deleted from your device. This can't be undone.")
                     .setPositiveButton("Delete", (dialog, which) -> executeDelete(selected))
                     .setNegativeButton("Cancel", null)
                     .show();
@@ -165,11 +165,11 @@ public class CleanerDeleteActivity extends AppCompatActivity {
         TrashManager trashManager = TrashManager.getInstance(this);
         int deleted = 0;
         for (VideoItem item : items) {
-            boolean success = trashManager.moveToTrash(item);
+            boolean success = TrashManager.deleteForever(this, item);
             if (success) deleted++;
         }
 
-        Toast.makeText(this, "Cleaned " + deleted + " files to Trash", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Cleaned " + deleted + " files", Toast.LENGTH_SHORT).show();
         setResult(RESULT_OK);
         loadFiles();
     }

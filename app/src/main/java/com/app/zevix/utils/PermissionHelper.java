@@ -73,7 +73,7 @@ public class PermissionHelper {
     public static void showFullStorageAccessDialog(Activity activity, Runnable onCancel) {
         new AlertDialog.Builder(activity, R.style.Theme_ZevixPro_Dialog)
                 .setTitle("Storage Access Required")
-                .setMessage("To permanently delete files and move videos to Trash without leaving traces on your device, Zevix Pro requires 'All Files Access' permission.")
+                .setMessage("To delete files from your device, Zevix Pro needs the 'All Files Access' permission.")
                 .setPositiveButton("Grant Access", (dialog, which) -> {
                     dialog.dismiss();
                     requestFullStorageAccess(activity);

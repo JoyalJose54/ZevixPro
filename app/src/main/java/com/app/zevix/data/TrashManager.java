@@ -212,65 +212,26 @@ public class TrashManager {
         return deleted || (file != null && !file.exists());
     }
 
-    public synchronized boolean moveToTrash(VideoItem video) {
-        if (video == null || video.getPath() == null) return false;
-        File sourceFile = new File(video.getPath());
-        if (!sourceFile.exists()) return false;
-
-        File trashDir = getTrashDirectory();
-        File destFile = new File(trashDir, System.currentTimeMillis() + "_" + sourceFile.getName());
-
-        boolean moved = false;
-        try {
-            moved = sourceFile.renameTo(destFile);
-        } catch (Exception ignored) {}
-
-        if (!moved) {
-            boolean copied = copyFile(sourceFile, destFile);
-            if (copied) {
-                boolean deleted = forceDeleteFile(context, sourceFile, video.getUri());
-                if (!deleted && sourceFile.exists()) {
-                    // Critical: if source file could NOT be removed from public folder,
-                    // cancel move and delete destFile to prevent leaving duplicate copies
-                    destFile.delete();
-                    return false;
-                }
-                moved = true;
+    /** Deletes a video from the device for good. Returns true only if it is really gone. */
+    public static boolean deleteForever(Context context, VideoItem video) {
+        if (video == null) return false;
+        File file = video.getPath() != null ? new File(video.getPath()) : null;
+        if (file == null || !file.exists()) {
+            // Opened from another app: there is only a content address
+            if (video.getUri() == null) return false;
+            try {
+                return context.getContentResolver().delete(video.getUri(), null, null) > 0;
+            } catch (Exception e) {
+                return false;
             }
-        } else {
-            // renameTo succeeded, clean MediaStore entry for old location
-            try {
-                if (video.getUri() != null) {
-                    context.getContentResolver().delete(video.getUri(), null, null);
-                }
-            } catch (Exception ignored) {}
-            try {
-                android.media.MediaScannerConnection.scanFile(context, new String[]{video.getPath()}, null, null);
-            } catch (Exception ignored) {}
         }
+        forceDeleteFile(context, file, video.getUri());
+        return !file.exists();
+    }
 
-        if (moved) {
-            try {
-                String jsonStr = prefs.getString(KEY_TRASH_ITEMS, "[]");
-                JSONArray arr = new JSONArray(jsonStr);
-                JSONObject obj = new JSONObject();
-                obj.put("id", video.getId());
-                obj.put("originalPath", video.getPath());
-                obj.put("trashPath", destFile.getAbsolutePath());
-                obj.put("title", video.getTitle());
-                obj.put("duration", video.getDuration());
-                obj.put("size", video.getSize());
-                obj.put("dateAdded", video.getDateAdded());
-                obj.put("trashedTimestamp", System.currentTimeMillis());
-                if (video.getUri() != null) {
-                    obj.put("originalUri", video.getUri().toString());
-                }
-                arr.put(obj);
-                prefs.edit().putString(KEY_TRASH_ITEMS, arr.toString()).apply();
-                return true;
-            } catch (Exception ignored) {}
-        }
-        return false;
+    /** Videos left from when deleting still used a trash folder. */
+    public synchronized boolean hasItems() {
+        return !loadItemsInternal().isEmpty();
     }
 
     /**
