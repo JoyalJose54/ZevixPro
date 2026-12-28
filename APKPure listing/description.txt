@@ -1,0 +1,53 @@
+APP NAME
+Zevix Pro
+
+SHORT DESCRIPTION
+Offline video player with subtitles, equalizer and a PIN-locked private folder
+
+FULL DESCRIPTION
+Zevix Pro is a video player for the videos already on your phone. It works fully offline, with no ads, no account and no internet permission.
+
+PLAYBACK
+- Pick up where you left off: continue or start over
+- Playback speed from 0.25x to 8x
+- Hold the screen to play faster
+- Double tap to skip forward or back
+- Swipe to change brightness and volume, or to seek
+- Pinch to zoom
+- Screen ratios including fit, fill, stretch, 16:9, 4:3 and 21:9
+- Pop-up player and background play
+- A-B repeat, bookmarks and sleep timer
+- Hardware and software decoding
+
+SUBTITLES AND SOUND
+- Open your own subtitle files: SRT, VTT, ASS, SSA and TTML
+- Change subtitle size, color, position and timing
+- Switch between audio tracks
+- Equalizer with presets, bass boost, surround and room effects
+
+YOUR LIBRARY
+- Browse videos by folder, with a list of recently added videos
+- Search, sort, rename, share and delete
+- Hide folders you don't want to see
+
+PRIVACY
+- Lock the whole app with a PIN, pattern or fingerprint
+- Move videos to a private folder protected by a PIN
+
+PLEASE NOTE
+- Private videos are hidden from the gallery but are not encrypted.
+- A forgotten PIN can't be reset. Uninstalling the app deletes the videos in the private folder, so move them out first.
+
+PERMISSIONS
+- Videos and audio: to find and play your media
+- All files access: to rename, delete and hide the videos you choose
+- Fingerprint: optional, to unlock the app or private folder
+
+WHAT'S NEW (1.0.0)
+First release.
+
+CATEGORY (suggested)
+Video Players & Editors
+
+TAGS (suggested)
+video player, offline player, subtitles, equalizer, private folder

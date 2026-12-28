@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons, Google, Apache License 2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.5 5.58 9.98 6.98 8.58 4.5 9.98 2.02 7.5 3.42 5.02 2.02 6.42 4.5 5.02 6.98 7.5 5.58ZM19.5 15.42 17.02 14.02 18.42 16.5 17.02 18.98 19.5 17.58 21.98 18.98 20.58 16.5 21.98 14.02 19.5 15.42ZM21.98 2.02 19.5 3.42 17.02 2.02 18.42 4.5 17.02 6.98 19.5 5.58 21.98 6.98 20.58 4.5 21.98 2.02ZM14.39 7.31C13.97 6.89 13.36 6.89 12.94 7.31L1.31 18.94C0.89 19.36 0.89 19.97 1.31 20.39L3.61 22.69C4.03 23.11 4.64 23.11 5.06 22.69L16.69 11.06C17.11 10.64 17.11 10.03 16.69 9.66L14.39 7.31ZM13.36 12.8 11.2 10.64 13.64 8.2 15.8 10.36 13.36 12.8Z" />
+</vector>

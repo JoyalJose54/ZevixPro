@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons, Google, Apache License 2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+    <path
+        android:fillColor="#202021"
+        android:fillAlpha="0.8"
+        android:pathData="M0,20a20,20 0,1 0,40 0a20,20 0,1 0,-40 0z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M18.32 15 17.15 16.17 20.98 20 17.15 23.83 18.32 25 23.32 20 18.32 15Z" />
+</vector>

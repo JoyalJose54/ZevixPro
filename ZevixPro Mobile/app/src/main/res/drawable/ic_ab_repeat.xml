@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn for Zevix Pro; text in Roboto, Google, Apache License 2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="27dp"
+    android:height="23dp"
+    android:viewportWidth="27"
+    android:viewportHeight="23">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.07 14.45H4.44L3.75 16.52H1.55L5.29 6.48H7.21L10.96 16.52H8.76ZM5 12.78H7.51L6.25 9.02ZM15.65 13.02H11.77V11.42H15.65ZM17.38 16.52V6.48H20.9Q22.73 6.48 23.67 7.18Q24.62 7.88 24.62 9.23Q24.62 9.97 24.24 10.53Q23.86 11.09 23.18 11.36Q23.95 11.55 24.4 12.13Q24.84 12.72 24.84 13.57Q24.84 15.02 23.92 15.76Q23 16.51 21.28 16.52ZM19.45 12.15V14.86H21.22Q21.95 14.86 22.36 14.51Q22.78 14.16 22.78 13.55Q22.78 12.17 21.35 12.15ZM19.45 10.69H20.98Q22.55 10.66 22.55 9.44Q22.55 8.75 22.15 8.45Q21.75 8.15 20.9 8.15H19.45Z" />
+</vector>

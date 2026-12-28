@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons, Google, Apache License 2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15.98 17.02V9.98H14.02V17.02H11.02L15 21L18.98 17.02H15.98ZM9 3 5.02 6.98H8.02V14.02H9.98V6.98H12.98L9 3Z" />
+</vector>

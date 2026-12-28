@@ -6,7 +6,10 @@
 **A video and music player for Android and Windows that plays the files already on your device.**
 </div>
 
-Two apps share this repository: a native **Android** app in Java and a **Windows** app in Flutter.
+Two apps share this repository, each in its own folder:
+
+- [`ZevixPro Mobile`](ZevixPro%20Mobile): the native **Android** app in Java
+- [`ZevixPro PC`](ZevixPro%20PC): the **Windows** app in Flutter
 
 ## Android app
 
@@ -21,9 +24,9 @@ Two apps share this repository: a native **Android** app in Java and a **Windows
 - Opens videos from other apps.
 
 **Library**
-- Videos, folders, recent items, favourites, playlists, sorting, grid and list views, and hidden folders.
+- Videos, folders, recent items, playlists, sorting, grid and list views, and hidden folders.
 - Music player with songs, artists, albums and playlists.
-- Equaliser with ten presets and a custom one, bass boost, virtualiser and reverb. The number of bands depends on the phone.
+- Equaliser with twelve presets and custom levels, shared by videos and music, bass boost, virtualiser and reverb. The number of bands depends on the phone.
 
 **Storage and privacy**
 - Trash with 30-day recovery and a daily automatic clean-up.
@@ -47,7 +50,7 @@ Two apps share this repository: a native **Android** app in Java and a **Windows
 
 ```bash
 git clone https://github.com/JoyalJose54/ZevixPro.git
-cd ZevixPro
+cd "ZevixPro/ZevixPro Mobile"
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -55,11 +58,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 **Windows** (Flutter with Dart 3.13 or newer)
 
 ```bash
+cd "ZevixPro/ZevixPro PC"
 flutter pub get
 flutter run -d windows
 ```
 
-To make an installer, run `flutter build windows` and compile `installer/zevix_pro_setup.iss` with Inno Setup 6.
+To make an installer, run `flutter build windows` and compile `ZevixPro PC/installer/zevix_pro_setup.iss` with Inno Setup 6.
 
 ## Tech stack
 
