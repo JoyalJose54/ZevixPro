@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import '../services/media_scanner_service.dart';
 
 class VideoItem {
   final int id;
@@ -29,9 +30,12 @@ class VideoItem {
   });
 
   String get resolutionBadge {
-    if (width >= 3840 || height >= 2160) return "4K";
-    if (width >= 1920 || height >= 1080) return "FHD";
-    if (width >= 1280 || height >= 720) return "HD";
+    // Long and short side, so portrait phone videos get the right badge too
+    final long = width > height ? width : height;
+    final short = width > height ? height : width;
+    if (long >= 3840 || short >= 2160) return "4K";
+    if (long >= 1920 || short >= 1080) return "FHD";
+    if (long >= 1280 || short >= 720) return "HD";
     return "";
   }
 
@@ -57,6 +61,21 @@ class VideoItem {
     }
     return "${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}";
   }
+
+  /// The same video with what was read from the file itself.
+  VideoItem withDetails({required Duration duration, required int width, required int height}) => VideoItem(
+    id: id,
+    title: title,
+    displayName: displayName,
+    path: path,
+    duration: duration > Duration.zero ? duration : this.duration,
+    size: size,
+    dateModified: dateModified,
+    width: width > 0 ? width : this.width,
+    height: height > 0 ? height : this.height,
+    folderName: folderName,
+    folderPath: folderPath,
+  );
 
   bool get exists => File(path).existsSync();
 
@@ -114,11 +133,10 @@ class VideoItem {
     try {
       final parentDir = Directory(p.dirname(filePath));
       if (parentDir.existsSync()) {
-        const videoExtensions = {'.mp4', '.mkv', '.avi', '.mov', '.webm', '.flv', '.wmv', '.m4v', '.ts'};
         final files = parentDir
             .listSync()
             .whereType<File>()
-            .where((f) => videoExtensions.contains(p.extension(f.path).toLowerCase()))
+            .where((f) => MediaScannerService.videoExtensions.contains(p.extension(f.path).toLowerCase()))
             .toList();
 
         files.sort((a, b) => p.basename(a.path).toLowerCase().compareTo(p.basename(b.path).toLowerCase()));

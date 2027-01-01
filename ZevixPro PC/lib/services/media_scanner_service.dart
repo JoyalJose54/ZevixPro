@@ -31,6 +31,20 @@ class MediaScannerService {
     'pub-cache', '.android', '.vscode', 'windowsapps', 'steamapps', 'temp', 'tmp',
   };
 
+  /// Smaller clips are UI sounds, game assets or broken files.
+  static const int minVideoBytes = 100 * 1024;
+
+  static bool isVideo(String path) => videoExtensions.contains(p.extension(path).toLowerCase());
+
+  static bool _isSkippedDir(String name) =>
+      name.startsWith('.') || name.startsWith('\$') || _skipDirNames.contains(name.toLowerCase());
+
+  /// Whether a path, given relative to a scanned folder, is inside a folder the scan skips.
+  static bool isSkipped(String relativePath) {
+    final parts = p.split(relativePath);
+    return parts.take(parts.length - 1).any(_isSkippedDir) || parts.last.startsWith('\$');
+  }
+
   final PlaybackPreferences preferences;
 
   MediaScannerService(this.preferences);
@@ -71,59 +85,60 @@ class MediaScannerService {
   }
 
   // Videos and music come from one walk of the disk, shared by both scans.
-  static Future<_ScanResult>? _pendingScan;
+  static Future<ScanResult>? _pendingScan;
   static String _pendingRoots = '';
   static DateTime _pendingStarted = DateTime.fromMillisecondsSinceEpoch(0);
 
-  Future<_ScanResult> _scanAll() async {
+  Future<ScanResult> _scanAll({bool fresh = false}) async {
     final roots = (await getDefaultSearchDirectories()).map((d) => d.path).toList();
     final key = roots.join('|');
-    if (_pendingScan != null && key == _pendingRoots &&
+    if (!fresh && _pendingScan != null && key == _pendingRoots &&
         DateTime.now().difference(_pendingStarted) < const Duration(seconds: 20)) {
       return _pendingScan!;
     }
     _pendingRoots = key;
     _pendingStarted = DateTime.now();
     // Walk the disk on a background isolate so the window never freezes.
-    _pendingScan = Isolate.run(() => _walk(roots));
+    _pendingScan = Isolate.run(() => walk(roots));
     return _pendingScan!;
   }
 
-  Future<List<VideoItem>> scanVideos() async {
-    final result = await _scanAll();
-    final videos = <VideoItem>[];
-    for (final f in result.videos) {
-      final fileName = p.basename(f.path);
-      final parentDir = p.dirname(f.path);
-      final parentName = p.basename(parentDir);
+  /// Finds every video. [fresh] never reuses a scan that started a moment ago.
+  Future<List<VideoItem>> scanVideos({bool fresh = false}) async {
+    final result = await _scanAll(fresh: fresh);
+    return result.videos.map(videoFromFile).toList();
+  }
 
-      // Estimate basic resolution hint from filename if present (e.g. 4K, 2160p, 1080p, 720p)
-      int width = 0;
-      int height = 0;
-      final upper = fileName.toUpperCase();
-      if (upper.contains("4K") || upper.contains("2160P") || upper.contains("UHD")) {
-        width = 3840; height = 2160;
-      } else if (upper.contains("1080P") || upper.contains("FHD")) {
-        width = 1920; height = 1080;
-      } else if (upper.contains("720P") || upper.contains("HD")) {
-        width = 1280; height = 720;
-      }
+  VideoItem videoFromFile(FoundFile f) {
+    final fileName = p.basename(f.path);
+    final parentDir = p.dirname(f.path);
+    final parentName = p.basename(parentDir);
 
-      videos.add(VideoItem(
-        id: f.path.hashCode,
-        title: p.basenameWithoutExtension(fileName),
-        displayName: fileName,
-        path: f.path,
-        duration: const Duration(seconds: 0), // populated on load or playback
-        size: f.size,
-        dateModified: DateTime.fromMillisecondsSinceEpoch(f.modifiedMs),
-        width: width,
-        height: height,
-        folderName: parentName.isEmpty ? parentDir : parentName,
-        folderPath: parentDir,
-      ));
+    // Estimate basic resolution hint from filename if present (e.g. 4K, 2160p, 1080p, 720p)
+    int width = 0;
+    int height = 0;
+    final upper = fileName.toUpperCase();
+    if (upper.contains("4K") || upper.contains("2160P") || upper.contains("UHD")) {
+      width = 3840; height = 2160;
+    } else if (upper.contains("1080P") || upper.contains("FHD")) {
+      width = 1920; height = 1080;
+    } else if (upper.contains("720P") || upper.contains("HD")) {
+      width = 1280; height = 720;
     }
-    return videos;
+
+    return VideoItem(
+      id: f.path.hashCode,
+      title: p.basenameWithoutExtension(fileName),
+      displayName: fileName,
+      path: f.path,
+      duration: const Duration(seconds: 0), // populated on load or playback
+      size: f.size,
+      dateModified: DateTime.fromMillisecondsSinceEpoch(f.modifiedMs),
+      width: width,
+      height: height,
+      folderName: parentName.isEmpty ? parentDir : parentName,
+      folderPath: parentDir,
+    );
   }
 
   Future<List<MusicItem>> scanMusic() async {
@@ -144,9 +159,9 @@ class MediaScannerService {
   }
 
   /// Runs on a background isolate: finds every video and audio file under [roots].
-  static _ScanResult _walk(List<String> roots) {
-    final videos = <_FoundFile>[];
-    final music = <_FoundFile>[];
+  static ScanResult walk(List<String> roots) {
+    final videos = <FoundFile>[];
+    final music = <FoundFile>[];
     final seen = <String>{};
 
     void visit(Directory dir, int depth) {
@@ -167,15 +182,13 @@ class MediaScannerService {
           try {
             final st = e.statSync();
             // Skip tiny clips (UI sounds, game assets, broken files).
-            if (st.size < (isVideo ? 100 * 1024 : 50 * 1024)) continue;
-            final f = _FoundFile(e.path, st.size, st.modified.millisecondsSinceEpoch);
+            if (st.size < (isVideo ? minVideoBytes : 50 * 1024)) continue;
+            final f = FoundFile(e.path, st.size, st.modified.millisecondsSinceEpoch);
             (isVideo ? videos : music).add(f);
           } catch (_) {}
         } else if (e is Directory) {
           final name = p.basename(e.path);
-          if (name.startsWith('.') || name.startsWith('\$') || _skipDirNames.contains(name.toLowerCase())) {
-            continue;
-          }
+          if (_isSkippedDir(name)) continue;
           visit(e, depth + 1);
         }
       }
@@ -184,7 +197,7 @@ class MediaScannerService {
     for (final r in roots) {
       visit(Directory(r), 0);
     }
-    return _ScanResult(videos, music);
+    return ScanResult(videos, music);
   }
 
   List<FolderItem> groupVideosByFolder(List<VideoItem> videos) {
@@ -211,15 +224,15 @@ class MediaScannerService {
   }
 }
 
-class _FoundFile {
+class FoundFile {
   final String path;
   final int size;
   final int modifiedMs;
-  const _FoundFile(this.path, this.size, this.modifiedMs);
+  const FoundFile(this.path, this.size, this.modifiedMs);
 }
 
-class _ScanResult {
-  final List<_FoundFile> videos;
-  final List<_FoundFile> music;
-  const _ScanResult(this.videos, this.music);
+class ScanResult {
+  final List<FoundFile> videos;
+  final List<FoundFile> music;
+  const ScanResult(this.videos, this.music);
 }

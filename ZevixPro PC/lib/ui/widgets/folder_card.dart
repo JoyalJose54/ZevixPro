@@ -60,6 +60,8 @@ class FolderCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     "${folder.videoCount} ${folder.videoCount == 1 ? 'video' : 'videos'} • ${folder.formattedSize}",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: AppTheme.textSecondary,
                       fontSize: 12,

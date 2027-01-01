@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/painting.dart';
+import '../models/library_view.dart';
 import '../models/player_control.dart';
 import '../models/subtitle_style.dart';
 
@@ -61,6 +62,13 @@ class PlaybackPreferences {
   // Sort orders (0: Date Desc, 1: Date Asc, 2: Name Asc, 3: Name Desc, 4: Size Desc, 5: Duration Desc)
   int get sortOrder => _prefs.getInt(_keySortOrder) ?? 0;
   Future<void> setSortOrder(int order) async => await _prefs.setInt(_keySortOrder, order);
+
+  LibraryView get libraryView {
+    final i = _prefs.getInt('library_view') ?? LibraryView.medium.index;
+    return i >= 0 && i < LibraryView.values.length ? LibraryView.values[i] : LibraryView.medium;
+  }
+
+  Future<void> setLibraryView(LibraryView view) => _prefs.setInt('library_view', view.index);
 
   int get folderSortOrder => _prefs.getInt(_keyFolderSortOrder) ?? 2;
   Future<void> setFolderSortOrder(int order) async => await _prefs.setInt(_keyFolderSortOrder, order);
@@ -177,6 +185,18 @@ class PlaybackPreferences {
     final n = layout.normalized();
     await _prefs.setStringList(_keyControlsLeft, n.left.map((c) => c.name).toList());
     await _prefs.setStringList(_keyControlsRight, n.right.map((c) => c.name).toList());
+  }
+
+  /// Control bars saved before picture-in-picture existed don't list it. Add the
+  /// button once; after that the user's own choice stands.
+  Future<void> addPipControlOnce() async {
+    const key = 'pip_control_added';
+    if (_prefs.getBool(key) ?? false) return;
+    await _prefs.setBool(key, true);
+    if (_prefs.getStringList(_keyControlsLeft) == null && _prefs.getStringList(_keyControlsRight) == null) return;
+    final layout = controlLayout;
+    if (layout.left.contains(PlayerControl.pip) || layout.right.contains(PlayerControl.pip)) return;
+    await setControlLayout(PlayerControlLayout(left: layout.left, right: [PlayerControl.pip, ...layout.right]));
   }
 
   Future<void> resetControlLayout() async {

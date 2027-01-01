@@ -15,8 +15,12 @@ import '../../../models/subtitle_style.dart';
 import '../../../models/video_item.dart';
 import '../../../services/playback_preferences.dart';
 import '../../widgets/window_title_bar.dart';
-import 'player_controls_menu.dart';
 import 'color_filter_utils.dart';
+import 'pip_overlay.dart';
+import 'player_controls_menu.dart';
+import 'player_seek_bar.dart';
+import 'player_tap_surface.dart';
+import 'seek_preview.dart';
 
 enum VideoAspectRatioMode {
   fit,
@@ -58,7 +62,6 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   final ValueNotifier<Duration> _positionNotifier = ValueNotifier<Duration>(Duration.zero);
   final ValueNotifier<Duration> _bufferNotifier = ValueNotifier<Duration>(Duration.zero);
   Duration _duration = Duration.zero;
-  Duration _buffer = Duration.zero;
   bool _isPlaying = false;
   double _volume = 100.0;
   bool _isMuted = false;
@@ -103,9 +106,37 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   int _sleepMinutesRemaining = 0;
   bool _sleepAtEndOfShow = false;
 
-  // Scrub bar drag state
-  bool _isDraggingSeek = false;
-  double _dragSeekPercent = 0.0;
+  // Seeking: where the last seek is heading until mpv gets there, and the time
+  // under the handle while the seek bar is dragged.
+  Duration? _seekTarget;
+  Duration _seekOrigin = Duration.zero;
+  Timer? _seekTimeout;
+  bool _isScrubbing = false;
+  int _lastSavedMs = 0;
+  int _loadId = 0;
+  bool _isOpening = false; // the old video can still report its time meanwhile
+
+  /// Time shown in the control bar. Changes once a second, not on every frame.
+  final ValueNotifier<Duration> _clockNotifier = ValueNotifier<Duration>(Duration.zero);
+
+  final SeekPreview _seekPreview = SeekPreview();
+  late bool _canPreview;
+  bool _isVolumeHovered = false;
+  bool _isVolumeDragging = false;
+  bool _lastTapToggledPlayback = false;
+
+  // Picture-in-picture: the app window itself shrinks and stays on top
+  bool _isPip = false;
+  bool _isPipBusy = false;
+  Rect? _boundsBeforePip;
+  bool _wasMaximizedBeforePip = false;
+  bool _wasFullscreenBeforePip = false;
+  static const Size _normalMinimumSize = Size(960, 600);
+
+  /// Settings written shortly after the last change, so dragging a slider does
+  /// not rewrite the settings file on every step.
+  final Map<String, Future<void> Function()> _pendingSaves = {};
+  Timer? _saveTimer;
 
   // User-customisable control bar & seek time (from Settings)
   late PlayerControlLayout _controlLayout;
@@ -113,6 +144,9 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
   // Focus node for keyboard shortcuts
   final FocusNode _focusNode = FocusNode();
+
+  // Keeps the video surface alive when a colour filter is added or removed around it
+  final GlobalKey _videoKey = GlobalKey();
 
   StreamSubscription? _posSub;
   StreamSubscription? _durSub;
@@ -137,6 +171,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
     _controlLayout = widget.preferences.controlLayout;
     _seekSeconds = widget.preferences.seekSeconds;
+    _volume = widget.preferences.playerVolume;
     _subtitleFont = widget.preferences.subtitleFont;
     _subtitleSize = widget.preferences.subtitleSize;
     _subtitleColor = widget.preferences.subtitleColor;
@@ -161,6 +196,10 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     );
     _setMpvProperty('demuxer-max-back-bytes', '${8 * 1024 * 1024}');
     _setMpvProperty('cache-secs', '10');
+    // media_kit defaults to copying the file into a disk cache and decoding every
+    // skipped frame on a seek. Neither helps local files and both slow seeking down.
+    _setMpvProperty('cache-on-disk', 'no');
+    _setMpvProperty('hr-seek-framedrop', 'yes');
 
     _videoController = VideoController(
       _player,
@@ -176,17 +215,17 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
   void _initPlayerListeners() {
     _posSub = _player.stream.position.listen((pos) {
-      if (mounted) {
-        _position = pos;
-        if (!_isDraggingSeek) {
-          _positionNotifier.value = pos;
-        }
-
-        // Periodically save resume position
-        if (pos.inSeconds > 0 && pos.inSeconds % 5 == 0) {
-          widget.preferences.savePosition(_currentVideo.path, pos.inMilliseconds);
-        }
+      if (!mounted || _isOpening) return;
+      final target = _seekTarget;
+      if (target != null) {
+        // Until the seek lands mpv still reports the old time; showing it would
+        // make the bar jump back.
+        final fromOrigin = (pos - _seekOrigin).inMilliseconds.abs();
+        if (fromOrigin < (pos - target).inMilliseconds.abs()) return;
+        _clearSeekTarget();
       }
+      _setPosition(pos);
+      _savePositionIfMoved();
     });
 
     _durSub = _player.stream.duration.listen((dur) {
@@ -195,13 +234,13 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
     _bufSub = _player.stream.buffer.listen((buf) {
       if (mounted) {
-        _buffer = buf;
-        _bufferNotifier.value = buf;
+        // Only ever a few seconds ahead for local files, so a coarse step is enough
+        if ((buf - _bufferNotifier.value).inMilliseconds.abs() >= 500) _bufferNotifier.value = buf;
       }
     });
 
     _playSub = _player.stream.playing.listen((playing) {
-      if (mounted) setState(() => _isPlaying = playing);
+      if (mounted && playing != _isPlaying) setState(() => _isPlaying = playing);
     });
 
     _tracksSub = _player.stream.tracks.listen((tracks) {
@@ -237,27 +276,95 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   }
 
   Future<void> _loadVideo(VideoItem video) async {
+    final loadId = ++_loadId;
+    _saveResumePosition();
     _currentVideo = video;
     _currentIndex = widget.playlist.indexWhere((v) => v.path == _currentVideo.path);
+    _canPreview = SeekPreview.supports(video.path);
+    _seekPreview.close();
+    _clearSeekTarget();
 
-    await _player.open(Media(video.path));
-
-    // Resume position check
+    // Open straight at the resume point instead of showing the start and jumping
+    var start = Duration.zero;
     if (widget.preferences.resumePlayback) {
       final savedMs = widget.preferences.getSavedPosition(video.path);
-      if (savedMs > 3000) {
-        await _player.seek(Duration(milliseconds: savedMs));
-        _showHud(Icons.history, "Resumed at ${_formatDuration(Duration(milliseconds: savedMs))}");
-      }
+      if (savedMs > 3000) start = Duration(milliseconds: savedMs);
     }
+    _lastSavedMs = start.inMilliseconds;
+    _setPosition(start);
 
-    _volume = widget.preferences.playerVolume;
-    await _player.setVolume(_volume);
-    await _player.play();
+    _applyColors();
+    _applyVolume();
+    _isOpening = true;
+    await _player.open(Media(video.path, start: start > Duration.zero ? start : null));
+    if (!mounted || loadId != _loadId) return;
+    _isOpening = false;
 
-    _applyMpvColors();
-    await _autoLoadSubtitle(video);
+    await _autoLoadSubtitle(video, loadId);
+    if (!mounted || loadId != _loadId) return;
     _applyMpvSubtitles();
+  }
+
+  void _setPosition(Duration pos) {
+    _position = pos;
+    if ((pos - _positionNotifier.value).inMilliseconds.abs() >= 100) _positionNotifier.value = pos;
+    if (!_isScrubbing && pos.inSeconds != _clockNotifier.value.inSeconds) _clockNotifier.value = pos;
+  }
+
+  void _clearSeekTarget() {
+    _seekTimeout?.cancel();
+    _seekTarget = null;
+  }
+
+  /// Moves the bar right away and tells mpv to follow. [exact] lands on the precise
+  /// frame; otherwise it jumps to the nearest keyframe, which is many times faster.
+  void _seekTo(Duration target, {bool exact = true}) {
+    final end = _duration > Duration.zero ? _duration : target;
+    final clamped = target < Duration.zero ? Duration.zero : (target > end ? end : target);
+    _seekOrigin = _seekTarget ?? _position;
+    _setPosition(clamped);
+    _seekTarget = clamped;
+    _seekTimeout?.cancel();
+    _seekTimeout = Timer(const Duration(milliseconds: 1500), _clearSeekTarget);
+
+    final platform = _player.platform;
+    if (exact || _player.state.completed || platform is! NativePlayer) {
+      _player.seek(clamped);
+    } else {
+      platform.command(['seek', (clamped.inMilliseconds / 1000).toStringAsFixed(3), 'absolute+keyframes']);
+    }
+    _resetHideControlsTimer();
+  }
+
+  void _savePositionIfMoved() {
+    if ((_position.inMilliseconds - _lastSavedMs).abs() >= 5000) _saveResumePosition();
+  }
+
+  /// Remembers where this video stopped. A video watched to the end starts over.
+  void _saveResumePosition() {
+    final ms = _position.inMilliseconds;
+    if (ms <= 0 || ms == _lastSavedMs) return;
+    _lastSavedMs = ms;
+    if (_duration > Duration.zero && ms > _duration.inMilliseconds - 3000) {
+      widget.preferences.clearPosition(_currentVideo.path);
+    } else {
+      widget.preferences.savePosition(_currentVideo.path, ms);
+    }
+  }
+
+  void _saveLater(String key, Future<void> Function() save) {
+    _pendingSaves[key] = save;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 400), _flushSaves);
+  }
+
+  void _flushSaves() {
+    _saveTimer?.cancel();
+    final saves = _pendingSaves.values.toList();
+    _pendingSaves.clear();
+    for (final save in saves) {
+      save();
+    }
   }
 
   void _setMpvProperty(String property, String value) {
@@ -266,12 +373,29 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     } catch (_) {}
   }
 
-  void _applyMpvColors() {
-    final effectiveBrightness = ((_brightness - 100.0) + (_quickBrightness - 100.0)).clamp(-100.0, 100.0);
-    _setMpvProperty('brightness', effectiveBrightness.round().toString());
-    _setMpvProperty('contrast', ((_contrast - 100.0)).round().toString());
-    _setMpvProperty('saturation', ((_saturation - 100.0)).round().toString());
-    _setMpvProperty('hue', _hue.round().toString());
+  void _applyVolume() {
+    final boosted = (_volume * (_volumeBoost / 100.0)).clamp(0.0, 600.0);
+    _player.setVolume(_isMuted ? 0 : boosted);
+  }
+
+  /// Null while colours are at their defaults, so normal playback skips the extra
+  /// full-screen GPU pass.
+  ColorFilter? _colorFilter;
+
+  void _applyColors() {
+    final brightness = _brightness * _quickBrightness / 100.0;
+    final isDefault = (brightness - 100).abs() < 0.1 &&
+        (_contrast - 100).abs() < 0.1 &&
+        (_saturation - 100).abs() < 0.1 &&
+        _hue.abs() < 0.1;
+    _colorFilter = isDefault
+        ? null
+        : ColorFilter.matrix(ColorFilterUtils.calculateColorMatrix(
+            brightness: brightness,
+            contrast: _contrast,
+            saturation: _saturation,
+            hueDegrees: _hue,
+          ));
   }
 
   void _applyMpvSubtitles() {
@@ -311,13 +435,13 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
   /// Finds a subtitle file next to the video with the same name,
   /// e.g. "Movie.srt" or "Movie.en.srt" for "Movie.mkv".
-  File? _findMatchingSubtitle(String videoPath) {
+  Future<File?> _findMatchingSubtitle(String videoPath) async {
     try {
       final dir = Directory(p.dirname(videoPath));
       final base = p.basenameWithoutExtension(videoPath).toLowerCase();
       const exts = {'.srt', '.ass', '.ssa', '.vtt', '.sub'};
       File? best;
-      for (final e in dir.listSync(followLinks: false)) {
+      await for (final e in dir.list(followLinks: false)) {
         if (e is! File) continue;
         final ext = p.extension(e.path).toLowerCase();
         if (!exts.contains(ext)) continue;
@@ -331,10 +455,10 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     }
   }
 
-  Future<void> _autoLoadSubtitle(VideoItem video) async {
+  Future<void> _autoLoadSubtitle(VideoItem video, int loadId) async {
     if (!widget.preferences.autoSubtitles) return;
-    final file = _findMatchingSubtitle(video.path);
-    if (file == null) return;
+    final file = await _findMatchingSubtitle(video.path);
+    if (file == null || !mounted || loadId != _loadId) return;
     final track = SubtitleTrack.uri(file.path, title: p.basename(file.path));
     await _player.setSubtitleTrack(track);
     if (!mounted) return;
@@ -357,29 +481,46 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     if (_isMenuOpen) return;
 
     _hideControlsTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted && _isPlaying && !_isDraggingSeek && !_isMenuOpen) {
+      if (mounted && _isPlaying && !_isScrubbing && !_isMenuOpen && !_isVolumeDragging) {
         setState(() => _showControls = false);
       }
     });
   }
 
   void _togglePlayPause() {
+    // Show the new state now; mpv confirms it a moment later
+    setState(() => _isPlaying = !_isPlaying);
     _player.playOrPause();
     _showHud(
-      _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
-      _isPlaying ? "Paused" : "Playing",
+      !_isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
+      !_isPlaying ? "Paused" : "Playing",
     );
     _resetHideControlsTimer();
   }
 
   void _seekRelative(int seconds) {
-    final target = _position + Duration(seconds: seconds);
-    final clamped = target < Duration.zero ? Duration.zero : (target > _duration ? _duration : target);
-    _player.seek(clamped);
-    _showHud(
-      seconds > 0 ? Icons.forward_10 : Icons.replay_10,
-      "${seconds > 0 ? '+' : ''}$seconds sec (${_formatDuration(clamped)})",
-    );
+    _seekTo(_position + Duration(seconds: seconds));
+  }
+
+  void _handleVideoTap() {
+    _lastTapToggledPlayback = !_isMenuOpen;
+    if (_isMenuOpen) {
+      _closeMenu();
+    } else {
+      _togglePlayPause();
+    }
+  }
+
+  void _handleVideoDoubleTap() {
+    // The first click already paused or resumed, so undo that
+    if (_lastTapToggledPlayback) _togglePlayPause();
+    _toggleFullscreen();
+  }
+
+  void _closeMenu() {
+    setState(() => _isMenuOpen = false);
+    // The menu may have held focus (subtitle search); give the shortcuts it back
+    _focusNode.requestFocus();
     _resetHideControlsTimer();
   }
 
@@ -389,9 +530,8 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
       _volume = newVol;
       _isMuted = false;
     });
-    final boostedVolume = (_volume * (_volumeBoost / 100.0)).clamp(0.0, 600.0);
-    _player.setVolume(boostedVolume);
-    widget.preferences.setPlayerVolume(_volume);
+    _applyVolume();
+    _saveLater('volume', () => widget.preferences.setPlayerVolume(_volume));
     _showHud(
       _volume > 100 ? Icons.volume_up_outlined : (_volume > 0 ? Icons.volume_up : Icons.volume_off),
       "Volume: ${_volume.toInt()}%${_volumeBoost > 100 ? ' (Boost ${_volumeBoost.toInt()}%)' : ''}",
@@ -401,25 +541,74 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
 
   void _toggleMute() {
     setState(() => _isMuted = !_isMuted);
-    final boostedVolume = (_volume * (_volumeBoost / 100.0)).clamp(0.0, 600.0);
-    _player.setVolume(_isMuted ? 0 : boostedVolume);
+    _applyVolume();
     _showHud(_isMuted ? Icons.volume_off : Icons.volume_up, _isMuted ? "Muted" : "Unmuted");
     _resetHideControlsTimer();
   }
 
   Future<void> _toggleFullscreen() async {
-    final currentMax = await windowManager.isFullScreen();
-    if (currentMax) {
-      await windowManager.setFullScreen(false);
-      setState(() => _isFullscreen = false);
-    } else {
-      await windowManager.setFullScreen(true);
-      setState(() => _isFullscreen = true);
+    if (_isPip) return _exitPip();
+    final full = !_isFullscreen;
+    setState(() => _isFullscreen = full);
+    await windowManager.setFullScreen(full);
+  }
+
+  void _togglePip() => _isPip ? _exitPip() : _enterPip();
+
+  Future<void> _enterPip() async {
+    if (_isPip || _isPipBusy) return;
+    _isPipBusy = true;
+    try {
+      _wasFullscreenBeforePip = _isFullscreen;
+      if (_isFullscreen) await windowManager.setFullScreen(false);
+      _wasMaximizedBeforePip = await windowManager.isMaximized();
+      if (_wasMaximizedBeforePip) await windowManager.unmaximize();
+      _boundsBeforePip = await windowManager.getBounds();
+      if (!mounted) return;
+      _seekPreview.close();
+      setState(() {
+        _isPip = true;
+        _isFullscreen = false;
+        _isMenuOpen = false;
+        _showControls = false;
+      });
+
+      // Match the video's shape so there are no black bars
+      final params = _player.state.videoParams;
+      final w = params.dw ?? 0, h = params.dh ?? 0;
+      final ratio = w > 0 && h > 0 ? (w / h).clamp(0.6, 2.4) : 16 / 9;
+      final size = ratio >= 1 ? Size(420, (420 / ratio).roundToDouble()) : Size((420 * ratio).roundToDouble(), 420);
+      await windowManager.setMinimumSize(const Size(240, 135));
+      await windowManager.setSize(size);
+      await windowManager.setAlignment(Alignment.bottomRight);
+      final corner = await windowManager.getPosition();
+      await windowManager.setPosition(corner - const Offset(20, 20));
+      await windowManager.setAlwaysOnTop(true);
+      _focusNode.requestFocus();
+    } finally {
+      _isPipBusy = false;
     }
-    _showHud(
-      _isFullscreen ? Icons.fullscreen : Icons.fullscreen_exit,
-      _isFullscreen ? "Fullscreen ON" : "Fullscreen OFF",
-    );
+  }
+
+  Future<void> _exitPip() async {
+    if (!_isPip || _isPipBusy) return;
+    _isPipBusy = true;
+    try {
+      await windowManager.setAlwaysOnTop(false);
+      await windowManager.setMinimumSize(_normalMinimumSize);
+      final bounds = _boundsBeforePip;
+      if (bounds != null) await windowManager.setBounds(bounds);
+      if (_wasMaximizedBeforePip) await windowManager.maximize();
+      if (_wasFullscreenBeforePip) await windowManager.setFullScreen(true);
+      if (!mounted) return;
+      setState(() {
+        _isPip = false;
+        _isFullscreen = _wasFullscreenBeforePip;
+      });
+      _resetHideControlsTimer();
+    } finally {
+      _isPipBusy = false;
+    }
   }
 
   Future<void> _takeScreenshot() async {
@@ -490,7 +679,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   void _playPrevious() {
     if (widget.playlist.isEmpty) return;
     if (_position.inSeconds > 3) {
-      _player.seek(Duration.zero);
+      _seekTo(Duration.zero);
       return;
     }
     final prevIdx = (_currentIndex - 1 + widget.playlist.length) % widget.playlist.length;
@@ -507,6 +696,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
         _menuPage = page;
       }
     });
+    if (!_isMenuOpen) _focusNode.requestFocus();
     _resetHideControlsTimer();
   }
 
@@ -598,6 +788,12 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     final key = event.logicalKey;
 
+    // Typing in the subtitle search box must not trigger player shortcuts
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused != null && focused.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return KeyEventResult.ignored;
+    }
+
     // Shift Key Hold: Instant 2x Fast-Forward Playback; release restores normal rate
     if (key == LogicalKeyboardKey.shiftLeft || key == LogicalKeyboardKey.shiftRight) {
       if (event is KeyDownEvent && !_isShiftBoostActive) {
@@ -615,7 +811,15 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
       }
     }
 
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    // Holding a key repeats only skipping and volume
+    if (event is KeyRepeatEvent &&
+        key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight &&
+        key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return KeyEventResult.ignored;
+    }
 
     final isShift = HardwareKeyboard.instance.isShiftPressed;
 
@@ -652,9 +856,19 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     } else if (key == LogicalKeyboardKey.keyP) {
       _playPrevious();
       return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.keyI) {
+      _togglePip();
+      return KeyEventResult.handled;
+    } else if (key == LogicalKeyboardKey.keyC) {
+      _setSubtitlesEnabled(!_subtitlesEnabled);
+      return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.escape) {
+      if (_isPip) {
+        _exitPip();
+        return KeyEventResult.handled;
+      }
       if (_isMenuOpen) {
-        setState(() => _isMenuOpen = false);
+        _closeMenu();
         return KeyEventResult.handled;
       }
       if (_isFullscreen) {
@@ -668,28 +882,37 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     return KeyEventResult.ignored;
   }
 
-  void _onExitPlayer() {
-    if (_isFullscreen) {
+  Future<void> _onExitPlayer() async {
+    if (_isPip) {
+      // Back to the normal window size, but not to fullscreen: the library is next
+      _wasFullscreenBeforePip = false;
+      await _exitPip();
+    } else if (_isFullscreen) {
       windowManager.setFullScreen(false);
     }
-    widget.preferences.savePosition(_currentVideo.path, _position.inMilliseconds);
-    Navigator.of(context).pop();
+    _saveResumePosition();
+    if (mounted) Navigator.of(context).pop();
   }
 
-  String _formatDuration(Duration d) {
-    final hours = d.inHours;
-    final minutes = d.inMinutes.remainder(60);
-    final seconds = d.inSeconds.remainder(60);
-    if (hours > 0) {
-      return "${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}";
+  /// Hides or shows subtitles without unloading the track, so it is instant and
+  /// the chosen track is kept.
+  void _setSubtitlesEnabled(bool enabled) {
+    setState(() => _subtitlesEnabled = enabled);
+    if (enabled && _selectedSubtitle.id == 'no') {
+      final available = _player.state.tracks.subtitle.where((t) => t.id != 'no' && t.id != 'auto');
+      final track = available.isNotEmpty ? available.first : SubtitleTrack.auto();
+      _selectedSubtitle = track;
+      _player.setSubtitleTrack(track);
     }
-    return "${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}";
+    _applyMpvSubtitles();
   }
 
   @override
   void dispose() {
     windowManager.removeListener(this);
+    _flushSaves();
     _hideControlsTimer?.cancel();
+    _seekTimeout?.cancel();
     _sleepTimer?.cancel();
     _posSub?.cancel();
     _durSub?.cancel();
@@ -701,6 +924,8 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     _videoParamsSub?.cancel();
     _positionNotifier.dispose();
     _bufferNotifier.dispose();
+    _clockNotifier.dispose();
+    _seekPreview.dispose();
     _player.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -717,7 +942,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
         body: Column(
           children: [
             // Top Green Banner: Shows only "Zevix Pro" without film title
-            if (!_isFullscreen)
+            if (!_isFullscreen && !_isPip)
               const WindowTitleBar(
                 title: "Zevix Pro",
                 isGreenBanner: true,
@@ -726,80 +951,119 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
             // Video Player Area
             Expanded(
               child: MouseRegion(
+                // Hide the mouse pointer together with the controls
+                cursor: _showControls || _isMenuOpen || _isPip ? MouseCursor.defer : SystemMouseCursors.none,
                 onHover: (_) => _resetHideControlsTimer(),
                 onExit: (_) {
-                  if (_isPlaying && mounted && !_isMenuOpen) {
+                  if ((_isPlaying || _isPip) && mounted && !_isMenuOpen && !_isScrubbing) {
                     setState(() => _showControls = false);
                   }
                 },
-                child: GestureDetector(
-                  onTap: () {
-                    if (_isMenuOpen) {
-                      setState(() => _isMenuOpen = false);
-                      _resetHideControlsTimer();
-                    } else {
-                      _togglePlayPause();
+                child: Listener(
+                  onPointerSignal: (pointerSignal) {
+                    // The settings drawer scrolls instead while it is open
+                    if (pointerSignal is! PointerScrollEvent || _isMenuOpen) return;
+                    if (pointerSignal.scrollDelta.dy < 0) {
+                      _adjustVolume(3);
+                    } else if (pointerSignal.scrollDelta.dy > 0) {
+                      _adjustVolume(-3);
                     }
                   },
-                  onDoubleTap: _toggleFullscreen,
-                  child: Listener(
-                    onPointerSignal: (pointerSignal) {
-                      if (pointerSignal is PointerScrollEvent) {
-                        // Do NOT adjust volume when settings drawer is open so user can scroll settings!
-                        if (_isMenuOpen) return;
-                        if (pointerSignal.scrollDelta.dy < 0) {
-                          _adjustVolume(3);
-                        } else if (pointerSignal.scrollDelta.dy > 0) {
-                          _adjustVolume(-3);
-                        }
-                      }
-                    },
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        // Video Viewport with Real-Time GPU Color Correction
-                        Center(
-                          child: ColorFiltered(
-                            colorFilter: ColorFilter.matrix(
-                              ColorFilterUtils.calculateColorMatrix(
-                                brightness: _brightness + (_quickBrightness - 100.0),
-                                contrast: _contrast,
-                                saturation: _saturation,
-                                hueDegrees: _hue,
-                              ),
-                            ),
-                            child: _buildVideoViewport(),
-                          ),
-                        ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Center(child: _buildVideoViewport()),
+                      if (_isPip)
+                        PipOverlay(
+                          visible: _showControls,
+                          isPlaying: _isPlaying,
+                          position: _positionNotifier,
+                          buffer: _bufferNotifier,
+                          duration: _duration,
+                          rewindIcon: _rewindIcon,
+                          forwardIcon: _forwardIcon,
+                          onRewind: () => _seekRelative(-_seekSeconds),
+                          onForward: () => _seekRelative(_seekSeconds),
+                          onPlayPause: _togglePlayPause,
+                          onRestore: _exitPip,
+                          onClose: _onExitPlayer,
+                          onDragWindow: () => windowManager.startDragging(),
+                          onSeek: (d) => _seekTo(d, exact: false),
+                        )
+                      else ...[
+                        // Sits beside the controls, not around them, so buttons
+                        // never wait for a possible double click.
+                        PlayerTapSurface(onTap: _handleVideoTap, onDoubleTap: _handleVideoDoubleTap),
+                        _buildControls(),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-                        // Overlays (Top title bar & Bottom playback controls) matching sample screenshot
-                        AnimatedOpacity(
-                          opacity: _showControls || _isMenuOpen ? 1.0 : 0.0,
-                          duration: const Duration(milliseconds: 220),
-                          child: IgnorePointer(
-                            ignoring: !_showControls && !_isMenuOpen,
-                            child: Stack(
-                              children: [
-                                // Top Overlay: Back Button, Centered Movie Title, Cast Button
-                                Positioned(
-                                  top: 0,
-                                  left: 0,
-                                  right: 0,
-                                  child: _buildTopOverlay(),
-                                ),
+  Widget _buildControls() {
+    final visible = _showControls || _isMenuOpen;
+    return AnimatedOpacity(
+      opacity: visible ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 150),
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: Stack(
+          children: [
+            Positioned(top: 0, left: 0, right: 0, child: _buildTopOverlay()),
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: MouseRegion(
+                // Get the seek preview ready before the mouse reaches the bar
+                onEnter: (_) {
+                  if (_canPreview) _seekPreview.request(_currentVideo.path, _position);
+                },
+                child: _buildBottomOverlay(),
+              ),
+            ),
+            // Floating options drawer
+            Positioned(
+              top: 12,
+              right: 16,
+              bottom: 76,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                reverseDuration: const Duration(milliseconds: 100),
+                switchInCurve: Curves.easeOutCubic,
+                layoutBuilder: (current, previous) =>
+                    Stack(alignment: Alignment.bottomRight, children: [...previous, ?current]),
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: _isMenuOpen
+                    ? RepaintBoundary(key: ValueKey(_menuPage), child: _buildMenu())
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-                                // Floating Options Drawer (Matches Screen Recording)
-                                if (_isMenuOpen)
-                                  Positioned(
-                                    bottom: 76,
-                                    right: 16,
-                                    child: RepaintBoundary(
-                                      child: PlayerControlsMenu(
-                                        key: ValueKey(_menuPage),
+  Widget _buildMenu() {
+    return PlayerControlsMenu(
                                         player: _player,
                                       initialPage: _menuPage,
                                       qualityLabel: _qualityLabel,
-                                      onClose: () => setState(() => _isMenuOpen = false),
+                                      onClose: _closeMenu,
                                       onUploadSubtitle: _pickAndLoadSubtitle,
                                       // Playback Speed
                                       playbackSpeed: _playbackSpeed,
@@ -814,37 +1078,46 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                       // Volume Boost
                                       volumeBoost: _volumeBoost,
                                       onVolumeBoostChanged: (boost) {
-                                        setState(() => _volumeBoost = boost);
-                                        _setMpvProperty('volume-max', '600');
-                                        final boosted = (_volume * (_volumeBoost / 100.0)).clamp(0.0, 600.0);
-                                        _player.setVolume(boosted);
-                                      },
+        setState(() => _volumeBoost = boost);
+        _setMpvProperty('volume-max', '600');
+        _applyVolume();
+      },
                                       // Quick Brightness
                                       quickBrightness: _quickBrightness,
                                       onQuickBrightnessChanged: (val) {
-                                        setState(() => _quickBrightness = val);
-                                        _applyMpvColors();
+                                        setState(() {
+          _quickBrightness = val;
+          _applyColors();
+        });
                                       },
                                       // Colors
                                       brightness: _brightness,
                                       onBrightnessChanged: (val) {
-                                        setState(() => _brightness = val);
-                                        _applyMpvColors();
+                                        setState(() {
+          _brightness = val;
+          _applyColors();
+        });
                                       },
                                       contrast: _contrast,
                                       onContrastChanged: (val) {
-                                        setState(() => _contrast = val);
-                                        _applyMpvColors();
+                                        setState(() {
+          _contrast = val;
+          _applyColors();
+        });
                                       },
                                       saturation: _saturation,
                                       onSaturationChanged: (val) {
-                                        setState(() => _saturation = val);
-                                        _applyMpvColors();
+                                        setState(() {
+          _saturation = val;
+          _applyColors();
+        });
                                       },
                                       hue: _hue,
                                       onHueChanged: (val) {
-                                        setState(() => _hue = val);
-                                        _applyMpvColors();
+                                        setState(() {
+          _hue = val;
+          _applyColors();
+        });
                                       },
                                       onResetColors: () {
                                         setState(() {
@@ -853,34 +1126,14 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                           _saturation = 100.0;
                                           _hue = 0.0;
                                           _quickBrightness = 100.0;
+                                          _applyColors();
                                         });
-                                        _applyMpvColors();
                                         _showHud(Icons.restart_alt, "Colors reset to defaults");
                                       },
                                       // Subtitles
                                       subtitlesEnabled: _subtitlesEnabled,
-                                      onToggleSubtitles: (enabled) {
-                                        setState(() => _subtitlesEnabled = enabled);
-                                        if (!enabled) {
-                                          _player.setSubtitleTrack(SubtitleTrack.no());
-                                        } else {
-                                          if (_selectedSubtitle.id == 'no') {
-                                            final available = _player.state.tracks.subtitle.where((t) => t.id != 'no').toList();
-                                            if (available.isNotEmpty) {
-                                              _selectedSubtitle = available.first;
-                                            } else {
-                                              _selectedSubtitle = SubtitleTrack.auto();
-                                            }
-                                          }
-                                          _player.setSubtitleTrack(_selectedSubtitle);
-                                        }
-                                        _applyMpvSubtitles();
-                                        _showHud(
-                                          enabled ? Icons.subtitles : Icons.subtitles_off,
-                                          enabled ? "Subtitles ON" : "Subtitles OFF",
-                                        );
-                                      },
-                                      subtitleTracks: _player.state.tracks.subtitle,
+                                      onToggleSubtitles: _setSubtitlesEnabled,
+      subtitleTracks: _player.state.tracks.subtitle,
                                       selectedSubtitleTrack: _selectedSubtitle,
                                       onSelectSubtitleTrack: (track) {
                                         _player.setSubtitleTrack(track);
@@ -919,13 +1172,13 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                       subtitleSize: _subtitleSize,
                                       onSubtitleSizeChanged: (size) {
                                         setState(() => _subtitleSize = size);
-                                        widget.preferences.setSubtitleSize(size);
+                                        _saveLater('subSize', () => widget.preferences.setSubtitleSize(size));
                                         _applyMpvSubtitles();
                                       },
                                       subtitlePosition: _subtitlePosition,
                                       onSubtitlePositionChanged: (pos) {
                                         setState(() => _subtitlePosition = pos);
-                                        widget.preferences.setSubtitlePosition(pos);
+                                        _saveLater('subPosition', () => widget.preferences.setSubtitlePosition(pos));
                                         _applyMpvSubtitles();
                                       },
                                       subtitleBackground: _subtitleBackground,
@@ -937,7 +1190,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                       subtitleColor: _subtitleColor,
                                       onSubtitleColorChanged: (c) {
                                         setState(() => _subtitleColor = c);
-                                        widget.preferences.setSubtitleColor(c);
+                                        _saveLater('subColor', () => widget.preferences.setSubtitleColor(c));
                                         _applyMpvSubtitles();
                                       },
                                       // Audio Tracks
@@ -952,30 +1205,6 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                                       sleepMinutesRemaining: _sleepMinutesRemaining,
                                       sleepAtEndOfShow: _sleepAtEndOfShow,
                                       onSetSleepTimer: _setSleepTimer,
-                                    ),
-                                  ),
-                                ),
-
-                                // Bottom Overlay: Seekbar + Control buttons with End-Time display
-                                Positioned(
-                                  bottom: 0,
-                                  left: 0,
-                                  right: 0,
-                                  child: _buildBottomOverlay(),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1001,6 +1230,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     }
 
     Widget videoWidget = Video(
+      key: _videoKey,
       controller: _videoController,
       fit: fit,
       controls: NoVideoControls,
@@ -1013,187 +1243,81 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
       videoWidget = AspectRatio(aspectRatio: 4 / 3, child: videoWidget);
     }
 
-    return RepaintBoundary(child: videoWidget);
+    videoWidget = RepaintBoundary(child: videoWidget);
+    final filter = _colorFilter;
+    return filter == null ? videoWidget : ColorFiltered(colorFilter: filter, child: videoWidget);
   }
 
-  // Top Overlay matching sample image: Left Arrow, Centered Title, Right Cast
   Widget _buildTopOverlay() {
-    return Container(
-      height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Colors.black87, Colors.transparent],
+    return Stack(
+      children: [
+        // The shade lets clicks through to the video
+        const IgnorePointer(
+          child: SizedBox(
+            height: 64,
+            width: double.infinity,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.black87, Colors.transparent],
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
-      child: Row(
-        children: [
-          IconButton(
+        Positioned(
+          left: 16,
+          top: 12,
+          child: IconButton(
             icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
             tooltip: "Back (Esc)",
             onPressed: _onExitPlayer,
           ),
-          const Spacer(),
-          IconButton(
-            icon: const Icon(Icons.cast, color: Colors.white, size: 22),
-            tooltip: "Cast Screen",
-            onPressed: () {
-              _showHud(Icons.cast, "Scanning for Cast / Smart TV devices...");
-            },
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  // Bottom Overlay matching screen recording:
-  // Seek bar on top, row of controls below it with dynamic Show End Time!
+  // Seek bar on top, the user's row of controls below it
   Widget _buildBottomOverlay() {
-    return ValueListenableBuilder<Duration>(
-      valueListenable: _positionNotifier,
-      builder: (context, pos, _) {
-        final activePosition = _isDraggingSeek
-            ? Duration(milliseconds: (_dragSeekPercent * _duration.inMilliseconds).toInt())
-            : pos;
-
-        final posText = _formatDuration(activePosition);
-        final durText = _formatDuration(_duration);
-        final remaining = _duration - activePosition;
-        final remText = _formatDuration(remaining.isNegative ? Duration.zero : remaining);
-
-        final progress = _duration.inMilliseconds > 0
-            ? (activePosition.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
-            : 0.0;
-        final bufferProgress = _duration.inMilliseconds > 0
-            ? (_buffer.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
-            : 0.0;
-
-        final endTimeStr = _formatEndTime(activePosition, _duration, _playbackSpeed);
-
-        return Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.bottomCenter,
-              end: Alignment.topCenter,
-              colors: [Colors.black87, Colors.transparent],
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 1. Sleek Full-Width Custom Seek Bar (matching video)
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final barWidth = constraints.maxWidth;
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragStart: (details) {
-                      setState(() {
-                        _isDraggingSeek = true;
-                        _dragSeekPercent = (details.localPosition.dx / barWidth).clamp(0.0, 1.0);
-                      });
-                    },
-                    onHorizontalDragUpdate: (details) {
-                      setState(() {
-                        _dragSeekPercent = (details.localPosition.dx / barWidth).clamp(0.0, 1.0);
-                      });
-                    },
-                    onHorizontalDragEnd: (details) {
-                      final target = Duration(milliseconds: (_dragSeekPercent * _duration.inMilliseconds).toInt());
-                      _player.seek(target);
-                      setState(() {
-                        _isDraggingSeek = false;
-                        _position = target;
-                      });
-                      _positionNotifier.value = target;
-                      _resetHideControlsTimer();
-                    },
-                    onTapDown: (details) {
-                      final pct = (details.localPosition.dx / barWidth).clamp(0.0, 1.0);
-                      final target = Duration(milliseconds: (pct * _duration.inMilliseconds).toInt());
-                      _player.seek(target);
-                      setState(() => _position = target);
-                      _positionNotifier.value = target;
-                      _resetHideControlsTimer();
-                    },
-                child: SizedBox(
-                  height: 18,
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      // Base unplayed track (Dark Grey)
-                      Container(
-                        height: 3.5,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF333333),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      // Buffered track (Translucent White)
-                      Container(
-                        height: 3.5,
-                        width: barWidth * bufferProgress,
-                        decoration: BoxDecoration(
-                          color: const Color(0x66FFFFFF),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      // Played track (Vibrant Light Green)
-                      Container(
-                        height: 3.5,
-                        width: barWidth * progress,
-                        decoration: BoxDecoration(
-                          color: accentLimeGreen,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      // Circular indicator at head
-                      Positioned(
-                        left: (barWidth * progress - 5).clamp(0.0, barWidth - 10),
-                        child: Container(
-                          width: 10,
-                          height: 10,
-                          decoration: const BoxDecoration(
-                            color: accentLimeGreen,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Color(0x6695FF50),
-                                blurRadius: 4,
-                                spreadRadius: 1,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [Colors.black87, Colors.transparent],
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PlayerSeekBar(
+            position: _positionNotifier,
+            buffer: _bufferNotifier,
+            duration: _duration,
+            onSeek: (d) => _seekTo(d, exact: false),
+            onScrub: (d) {
+              _isScrubbing = d != null;
+              _clockNotifier.value = d ?? _position;
+              _resetHideControlsTimer();
             },
+            preview: _canPreview ? _seekPreview : null,
+            onPreviewRequest: _canPreview ? (d) => _seekPreview.request(_currentVideo.path, d) : null,
           ),
-
           const SizedBox(height: 4),
-
-          // 2. Control Buttons Row — built from the user's saved layout
-          //    (Settings → Player Controls → Customize)
+          // Built from the user's saved layout (Settings → Player Controls → Customize)
           Row(
             children: [
-              for (final c in _controlLayout.left)
-                ..._buildControl(c, posText, durText, remText, endTimeStr),
+              for (final c in _controlLayout.left) ..._buildControl(c),
               const Spacer(),
-              for (final c in _controlLayout.right)
-                ..._buildControl(c, posText, durText, remText, endTimeStr),
+              for (final c in _controlLayout.right) ..._buildControl(c),
             ],
           ),
         ],
       ),
-    );
-      },
     );
   }
 
@@ -1233,14 +1357,66 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
     );
   }
 
+  /// Speaker button whose slider slides out while the mouse is over it.
+  Widget _buildVolumeControl() {
+    final open = _isVolumeHovered || _isVolumeDragging;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isVolumeHovered = true),
+      onExit: (_) => setState(() => _isVolumeHovered = false),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _barButton(
+            icon: _isMuted || _volume == 0
+                ? Icons.volume_off
+                : (_volume < 50 ? Icons.volume_down : Icons.volume_up),
+            tooltip: "Mute / Unmute (M)",
+            onPressed: _toggleMute,
+          ),
+          ClipRect(
+            child: AnimatedAlign(
+              duration: const Duration(milliseconds: 150),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.centerLeft,
+              widthFactor: open ? 1 : 0,
+              child: SizedBox(
+                width: 84,
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3,
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                  ),
+                  child: Slider(
+                    value: _isMuted ? 0 : _volume.clamp(0.0, 100.0),
+                    max: 100,
+                    activeColor: Colors.white,
+                    inactiveColor: Colors.white24,
+                    onChangeStart: (_) => _isVolumeDragging = true,
+                    onChangeEnd: (_) {
+                      setState(() => _isVolumeDragging = false);
+                      _resetHideControlsTimer();
+                    },
+                    onChanged: (val) {
+                      setState(() {
+                        _volume = val;
+                        _isMuted = false;
+                      });
+                      _applyVolume();
+                      _saveLater('volume', () => widget.preferences.setPlayerVolume(_volume));
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Returns the widget(s) for one control in the bottom bar.
-  List<Widget> _buildControl(
-    PlayerControl control,
-    String posText,
-    String durText,
-    String remText,
-    String endTimeStr,
-  ) {
+  List<Widget> _buildControl(PlayerControl control) {
     switch (control) {
       case PlayerControl.playPause:
         return [
@@ -1275,39 +1451,7 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
         ];
       case PlayerControl.volume:
         return [
-          const SizedBox(width: 4),
-          _barButton(
-            icon: _isMuted || _volume == 0
-                ? Icons.volume_off
-                : (_volume < 50 ? Icons.volume_down : Icons.volume_up),
-            tooltip: "Mute / Unmute (M)",
-            onPressed: _toggleMute,
-          ),
-          SizedBox(
-            width: 76,
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 3,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-              ),
-              child: Slider(
-                value: _isMuted ? 0 : _volume.clamp(0.0, 100.0),
-                min: 0,
-                max: 100,
-                activeColor: accentLimeGreen,
-                inactiveColor: Colors.white24,
-                onChanged: (val) {
-                  setState(() {
-                    _volume = val;
-                    _isMuted = false;
-                  });
-                  final boosted = (_volume * (_volumeBoost / 100.0)).clamp(0.0, 600.0);
-                  _player.setVolume(boosted);
-                },
-              ),
-            ),
-          ),
+          _buildVolumeControl(),
         ];
       case PlayerControl.time:
         return [
@@ -1317,15 +1461,28 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
             borderRadius: BorderRadius.circular(4),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text(
-                _showRemainingTime ? "$posText / -$remText" : "$posText / $durText",
-                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+              child: ValueListenableBuilder<Duration>(
+                valueListenable: _clockNotifier,
+                builder: (context, pos, _) {
+                  final remaining = _duration > pos ? _duration - pos : Duration.zero;
+                  return Text(
+                    _showRemainingTime
+                        ? "${formatPlayerTime(pos)} / -${formatPlayerTime(remaining)}"
+                        : "${formatPlayerTime(pos)} / ${formatPlayerTime(_duration)}",
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  );
+                },
               ),
             ),
           ),
         ];
       case PlayerControl.endTime:
-        if (_duration.inSeconds <= 0 || endTimeStr.isEmpty) return const [];
+        if (_duration.inSeconds <= 0) return const [];
         return [
           const SizedBox(width: 8),
           Tooltip(
@@ -1342,17 +1499,29 @@ class _DesktopPlayerScreenState extends State<DesktopPlayerScreen> with WindowLi
                 children: [
                   const Icon(Icons.schedule, size: 12, color: accentLimeGreen),
                   const SizedBox(width: 4),
-                  Text(
-                    "Ends at $endTimeStr",
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.85),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: _clockNotifier,
+                    builder: (context, pos, _) => Text(
+                      "Ends at ${_formatEndTime(pos, _duration, _playbackSpeed)}",
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
+          ),
+        ];
+      case PlayerControl.pip:
+        return [
+          _barButton(
+            icon: Icons.picture_in_picture_alt,
+            tooltip: "Picture in picture (I)",
+            onPressed: _togglePip,
+            size: 21,
           ),
         ];
       case PlayerControl.subtitles:

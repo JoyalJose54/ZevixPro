@@ -17,6 +17,7 @@ enum PlayerControl {
   aspectRatio,
   screenshot,
   sleepTimer,
+  pip,
   settings,
   fullscreen,
 }
@@ -52,6 +53,8 @@ extension PlayerControlInfo on PlayerControl {
         return "Screenshot";
       case PlayerControl.sleepTimer:
         return "Sleep timer";
+      case PlayerControl.pip:
+        return "Picture in picture";
       case PlayerControl.settings:
         return "Settings";
       case PlayerControl.fullscreen:
@@ -89,6 +92,8 @@ extension PlayerControlInfo on PlayerControl {
         return Icons.camera_alt_outlined;
       case PlayerControl.sleepTimer:
         return Icons.bedtime_outlined;
+      case PlayerControl.pip:
+        return Icons.picture_in_picture_alt;
       case PlayerControl.settings:
         return Icons.settings;
       case PlayerControl.fullscreen:
@@ -117,6 +122,7 @@ class PlayerControlLayout {
       PlayerControl.endTime,
     ],
     right: [
+      PlayerControl.pip,
       PlayerControl.subtitles,
       PlayerControl.settings,
       PlayerControl.fullscreen,

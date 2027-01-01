@@ -10,7 +10,7 @@
 ; Keep the extension lists in sync with lib/services/media_scanner_service.dart.
 
 #define MyAppName "Zevix Pro"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Zevix"
 #define MyAppExeName "zevix_pro.exe"
 #define MyAppRegKey "ZevixPro"
@@ -35,6 +35,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
+MinVersion=10.0
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesAssociations=yes
 CloseApplications=yes
@@ -48,7 +49,8 @@ Name: "assocvideo"; Description: "Video files (mp4, mkv, avi, mov, webm and 45 m
 Name: "assocaudio"; Description: "Audio files (mp3, flac, wav, m4a and more)"; GroupDescription: "Register Zevix Pro to open:"
 
 [Files]
-Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; zlib.dll comes with media_kit but nothing loads it, and it needs a debug runtime normal PCs lack
+Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Excludes: "zlib.dll,*.lib,*.exp,*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

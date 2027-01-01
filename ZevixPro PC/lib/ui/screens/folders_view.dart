@@ -1,12 +1,12 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../models/folder_item.dart';
+import '../../models/video_item.dart';
 import '../../providers/media_provider.dart';
 import '../../theme/app_theme.dart';
 import 'player/desktop_player_screen.dart';
 import '../widgets/folder_card.dart';
-import '../widgets/video_card.dart';
+import '../widgets/video_collection.dart';
 
 class FoldersView extends StatefulWidget {
   const FoldersView({super.key});
@@ -16,18 +16,79 @@ class FoldersView extends StatefulWidget {
 }
 
 class _FoldersViewState extends State<FoldersView> {
-  FolderItem? _selectedFolder;
+  String? _openFolderPath;
+
+  void _play(MediaProvider media, VideoItem video, List<VideoItem> playlist) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DesktopPlayerScreen(video: video, playlist: playlist, preferences: media.preferences),
+      ),
+    );
+  }
+
+  Widget _buildViewButton(MediaProvider media) => LibraryViewButton(
+        view: media.preferences.libraryView,
+        onChanged: (v) {
+          media.preferences.setLibraryView(v);
+          setState(() {});
+        },
+      );
+
+  Widget _buildVideos(MediaProvider media, List<VideoItem> videos) => VideoCollection(
+        videos: videos,
+        view: media.preferences.libraryView,
+        onOpen: (v) => _play(media, v, videos),
+      );
+
+  Widget _buildSearchResults(MediaProvider media) {
+    final results = media.filteredVideos;
+    if (results.isEmpty) {
+      return Center(
+        child: Text(
+          'No videos match "${media.searchQuery.trim()}"',
+          style: const TextStyle(color: AppTheme.textSecondary, fontSize: 14),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(
+            children: [
+              Text(
+                "${results.length} ${results.length == 1 ? 'result' : 'results'}",
+                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              ),
+              const Spacer(),
+              _buildViewButton(media),
+            ],
+          ),
+        ),
+        Expanded(child: _buildVideos(media, results)),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final media = context.watch<MediaProvider>();
 
-    if (media.isLoading) {
+    // A refresh in the background must not hide a library that is already there
+    if (media.isLoading && media.allVideos.isEmpty) {
       return const Center(child: CircularProgressIndicator(color: AppTheme.accentColor));
     }
 
-    if (_selectedFolder != null) {
-      final folderVideos = media.getVideosInFolder(_selectedFolder!.path);
+    if (media.searchQuery.trim().isNotEmpty) {
+      return _buildSearchResults(media);
+    }
+
+    final folders = media.allFolders;
+    final openFolder = folders.where((f) => f.path == _openFolderPath).firstOrNull;
+    if (openFolder == null) _openFolderPath = null; // deleted or moved while it was open
+
+    if (openFolder != null) {
+      final folderVideos = media.getVideosInFolder(openFolder.path);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -37,7 +98,7 @@ class _FoldersViewState extends State<FoldersView> {
               children: [
                 IconButton(
                   icon: const Icon(Icons.arrow_back, color: Colors.white),
-                  onPressed: () => setState(() => _selectedFolder = null),
+                  onPressed: () => setState(() => _openFolderPath = null),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -45,47 +106,25 @@ class _FoldersViewState extends State<FoldersView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _selectedFolder!.name,
+                        openFolder.name,
                         style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
                       ),
                       Text(
-                        "${folderVideos.length} videos • ${_selectedFolder!.formattedSize}",
+                        "${folderVideos.length} ${folderVideos.length == 1 ? 'video' : 'videos'} • ${openFolder.formattedSize}",
                         style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                       ),
                     ],
                   ),
                 ),
+                _buildViewButton(media),
               ],
             ),
           ),
           const Divider(),
-          Expanded(
-            child: ListView.builder(
-              itemCount: folderVideos.length,
-              itemBuilder: (context, i) {
-                final v = folderVideos[i];
-                return VideoCard(
-                  video: v,
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => DesktopPlayerScreen(
-                          video: v,
-                          playlist: folderVideos,
-                          preferences: media.preferences,
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
+          Expanded(child: _buildVideos(media, folderVideos)),
         ],
       );
     }
-
-    final folders = media.allFolders;
 
     if (folders.isEmpty) {
       return Center(
@@ -190,7 +229,7 @@ class _FoldersViewState extends State<FoldersView> {
         final folder = folders[i - 1];
         return FolderCard(
           folder: folder,
-          onTap: () => setState(() => _selectedFolder = folder),
+          onTap: () => setState(() => _openFolderPath = folder.path),
         );
       },
     );

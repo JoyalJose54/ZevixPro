@@ -36,12 +36,14 @@ Two apps share this repository, each in its own folder:
 ## Windows app
 
 - Plays video with media_kit (mpv), with hardware acceleration.
-- Finds media in chosen folders or on all drives; opens videos from File Explorer.
+- Library with File Explorer's video thumbnails, list and icon views, and live updates when files are added, renamed or deleted.
+- Seek bar with preview frames on hover, and a picture-in-picture window that stays on top.
+- Finds media in chosen folders or on all drives; opens videos from File Explorer. The library is remembered between starts and refreshed in the background.
 - Rearrangeable player controls, custom skip time, playback speed, screenshots and sleep timer.
 - Loads matching subtitle files automatically, with font, size, colour, position, background and delay settings.
 - Audio track selection, aspect ratio and colour adjustments.
 - Folders, music, playlists, trash and cleaner. The equaliser window saves its settings, but they don't change the sound yet.
-- Keyboard shortcuts, including Space to pause, arrows to seek and holding Shift for 2x speed.
+- Keyboard shortcuts, including Space to pause, arrows to seek, I for picture-in-picture, C for subtitles and holding Shift for 2x speed.
 - Installer script for Inno Setup.
 
 ## Build it

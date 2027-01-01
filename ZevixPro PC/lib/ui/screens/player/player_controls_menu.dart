@@ -155,21 +155,33 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
     _currentPage = widget.initialPage;
   }
 
-  void _navigateTo(PlayerMenuPage page) {
-    setState(() => _currentPage = page);
+  final ScrollController _scroll = ScrollController();
+  bool _goingBack = false;
+  DateTime _lastPillTap = DateTime.fromMillisecondsSinceEpoch(0);
+  String? _lastPill;
+
+  void _show(PlayerMenuPage page, {required bool back}) {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _goingBack = back;
+      _currentPage = page;
+    });
   }
+
+  void _navigateTo(PlayerMenuPage page) => _show(page, back: false);
 
   void _navigateBack() {
     if (_currentPage == PlayerMenuPage.subtitleSettings &&
         widget.initialPage == PlayerMenuPage.subtitles) {
-      setState(() => _currentPage = PlayerMenuPage.subtitles);
+      _show(PlayerMenuPage.subtitles, back: true);
     } else {
-      setState(() => _currentPage = PlayerMenuPage.main);
+      _show(PlayerMenuPage.main, back: true);
     }
   }
 
   @override
   void dispose() {
+    _scroll.dispose();
     _subtitleSearchController.dispose();
     super.dispose();
   }
@@ -208,20 +220,38 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
             // Page content (smooth scrollable)
             Flexible(
               child: SingleChildScrollView(
+                controller: _scroll,
                 physics: const ClampingScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: AnimatedSwitcher(
+                // Pages slide in from the side they belong to, the old one leaving the other way
+                child: AnimatedSize(
                   duration: const Duration(milliseconds: 180),
-                  switchInCurve: Curves.easeOutCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(begin: const Offset(0.08, 0), end: Offset.zero).animate(anim),
-                      child: child,
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) {
+                      final incoming = child.key == ValueKey(_currentPage);
+                      final side = incoming != _goingBack ? 1.0 : -1.0;
+                      return FadeTransition(
+                        opacity: anim,
+                        child: SlideTransition(
+                          position: Tween<Offset>(begin: Offset(side, 0), end: Offset.zero).animate(anim),
+                          child: child,
+                        ),
+                      );
+                    },
+                    layoutBuilder: (current, previous) => Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        for (final p in previous) Positioned(top: 0, left: 0, right: 0, child: p),
+                        ?current,
+                      ],
                     ),
+                    child: KeyedSubtree(key: ValueKey(_currentPage), child: _buildCurrentPage()),
                   ),
-                  layoutBuilder: (current, previous) => current ?? const SizedBox.shrink(),
-                  child: KeyedSubtree(key: ValueKey(_currentPage), child: _buildCurrentPage()),
                 ),
               ),
             ),
@@ -1387,9 +1417,9 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
         SliderTheme(
           data: _greenSliderTheme(),
           child: Slider(
-            value: widget.quickBrightness.clamp(50.0, 200.0),
+            value: widget.quickBrightness.clamp(50.0, 600.0),
             min: 50.0,
-            max: 200.0,
+            max: 600.0,
             onChanged: widget.onQuickBrightnessChanged,
           ),
         ),
@@ -1589,8 +1619,18 @@ class _PlayerControlsMenuState extends State<PlayerControlsMenu> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
-        onDoubleTap: onDoubleTap,
+        // Apply the first click at once; InkWell's own onDoubleTap would delay it by 300 ms
+        onTap: () {
+          final now = DateTime.now();
+          final isSecond = _lastPill == label && now.difference(_lastPillTap) < const Duration(milliseconds: 350);
+          _lastPill = isSecond ? null : label;
+          _lastPillTap = now;
+          if (isSecond && onDoubleTap != null) {
+            onDoubleTap();
+          } else {
+            onTap();
+          }
+        },
         borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 9),

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../models/video_item.dart';
 import '../../theme/app_theme.dart';
+import 'video_thumbnail_box.dart';
 
 class VideoCard extends StatelessWidget {
   final VideoItem video;
@@ -25,8 +26,6 @@ class VideoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final badge = video.resolutionBadge;
-
     return InkWell(
       onTap: isSelectionMode ? () => onSelectChanged?.call(!isSelected) : onTap,
       borderRadius: BorderRadius.circular(12),
@@ -50,67 +49,7 @@ class VideoCard extends StatelessWidget {
                 onChanged: onSelectChanged,
               ),
             // Video Thumbnail Box
-            Stack(
-              children: [
-                Container(
-                  width: 120,
-                  height: 72,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF14171F),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white12, width: 0.5),
-                  ),
-                  child: Center(
-                    child: Icon(
-                      Icons.play_arrow_rounded,
-                      color: AppTheme.accentColor.withOpacity(0.9),
-                      size: 38,
-                    ),
-                  ),
-                ),
-                // Resolution Badge (4K / FHD / HD)
-                if (badge.isNotEmpty)
-                  Positioned(
-                    top: 6,
-                    left: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: badge == "4K" ? AppTheme.yellowBoost : AppTheme.accentColor,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        badge,
-                        style: const TextStyle(
-                          color: Colors.black,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                  ),
-                // Duration Pill
-                Positioned(
-                  bottom: 6,
-                  right: 6,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.85),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      video.formattedDuration,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            SizedBox(width: 120, height: 72, child: VideoThumbnailBox(video: video)),
             const SizedBox(width: 14),
             // Title & Info
             Expanded(
@@ -167,76 +106,64 @@ class VideoCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 side: const BorderSide(color: AppTheme.dividerLine),
               ),
-              onSelected: (action) {
-                switch (action) {
-                  case 'play':
-                    onTap();
-                    break;
-                  case 'playlist':
-                    onAddToPlaylist?.call();
-                    break;
-                  case 'explorer':
-                    _openInExplorer(video.path);
-                    break;
-                  case 'delete':
-                    onDelete?.call();
-                    break;
-                }
-              },
-              itemBuilder: (context) => [
-                const PopupMenuItem(
-                  value: 'play',
-                  child: Row(
-                    children: [
-                      Icon(Icons.play_circle_outline, color: AppTheme.accentColor, size: 18),
-                      SizedBox(width: 10),
-                      Text('Play Video', style: TextStyle(fontSize: 13, color: Colors.white)),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'playlist',
-                  child: Row(
-                    children: [
-                      Icon(Icons.playlist_add, color: Colors.white70, size: 18),
-                      SizedBox(width: 10),
-                      Text('Add to Playlist', style: TextStyle(fontSize: 13, color: Colors.white)),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'explorer',
-                  child: Row(
-                    children: [
-                      Icon(Icons.folder_open, color: Colors.white70, size: 18),
-                      SizedBox(width: 10),
-                      Text('Show in File Explorer', style: TextStyle(fontSize: 13, color: Colors.white)),
-                    ],
-                  ),
-                ),
-                const PopupMenuDivider(height: 1),
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Row(
-                    children: [
-                      Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
-                      SizedBox(width: 10),
-                      Text('Move to Trash', style: TextStyle(fontSize: 13, color: Colors.redAccent)),
-                    ],
-                  ),
-                ),
-              ],
+              onSelected: (action) => runVideoMenuAction(
+                action,
+                video,
+                onPlay: onTap,
+                onAddToPlaylist: onAddToPlaylist,
+                onDelete: onDelete,
+              ),
+              itemBuilder: (context) => videoMenuItems(
+                canAddToPlaylist: onAddToPlaylist != null,
+                canDelete: onDelete != null,
+              ),
             ),
           ],
         ),
       ),
     );
   }
-
-  void _openInExplorer(String filePath) {
-    if (Platform.isWindows) {
-      Process.run('explorer.exe', ['/select,', filePath]);
-    }
-  }
 }
 
+/// The actions for one video. Only those the screen supports are listed.
+List<PopupMenuEntry<String>> videoMenuItems({bool canAddToPlaylist = false, bool canDelete = false}) {
+  PopupMenuItem<String> item(String value, IconData icon, String text, Color iconColor, [Color color = Colors.white]) =>
+      PopupMenuItem(
+        value: value,
+        child: Row(
+          children: [
+            Icon(icon, color: iconColor, size: 18),
+            const SizedBox(width: 10),
+            Text(text, style: TextStyle(fontSize: 13, color: color)),
+          ],
+        ),
+      );
+  return [
+    item('play', Icons.play_circle_outline, 'Play Video', AppTheme.accentColor),
+    if (canAddToPlaylist) item('playlist', Icons.playlist_add, 'Add to Playlist', Colors.white70),
+    item('explorer', Icons.folder_open, 'Show in File Explorer', Colors.white70),
+    if (canDelete) ...[
+      const PopupMenuDivider(height: 1),
+      item('delete', Icons.delete_outline, 'Move to Trash', Colors.redAccent, Colors.redAccent),
+    ],
+  ];
+}
+
+void runVideoMenuAction(
+  String action,
+  VideoItem video, {
+  required VoidCallback onPlay,
+  VoidCallback? onAddToPlaylist,
+  VoidCallback? onDelete,
+}) {
+  switch (action) {
+    case 'play':
+      onPlay();
+    case 'playlist':
+      onAddToPlaylist?.call();
+    case 'explorer':
+      if (Platform.isWindows) Process.run('explorer.exe', ['/select,', video.path]);
+    case 'delete':
+      onDelete?.call();
+  }
+}

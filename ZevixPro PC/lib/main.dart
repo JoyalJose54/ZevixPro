@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/legacy.dart';
@@ -8,6 +10,7 @@ import 'package:window_manager/legacy.dart';
 import 'providers/media_provider.dart';
 import 'providers/music_provider.dart';
 import 'providers/playlist_provider.dart';
+import 'services/library_cache.dart';
 import 'services/playback_preferences.dart';
 import 'services/trash_service.dart';
 import 'theme/app_theme.dart';
@@ -60,6 +63,8 @@ Future<void> main(List<String> args) async {
     );
 
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
+      // Open maximized; the size above is used when the user restores the window
+      await windowManager.maximize();
       await windowManager.show();
       await windowManager.focus();
     });
@@ -69,15 +74,21 @@ Future<void> main(List<String> args) async {
   final sp = await SharedPreferences.getInstance();
   final prefs = PlaybackPreferences(sp);
   final trashService = await TrashService.create();
+  await prefs.addPipControlOnce();
   final playlistProv = PlaylistProvider(sp);
+  final supportDir = await getApplicationSupportDirectory();
+  final libraryCache = LibraryCache(File(p.join(supportDir.path, 'library_cache.json')));
 
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider(
+          // Load the library behind the splash, unless a video is waiting to open
+          lazy: initialFilePath != null,
           create: (_) => MediaProvider(
             preferences: prefs,
             trashService: trashService,
+            cache: libraryCache,
           ),
         ),
         ChangeNotifierProvider(
