@@ -4,6 +4,11 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+// Posted to ourselves in place of WM_CLOSE, see MessageHandler.
+constexpr UINT kDeferredClose = WM_APP + 0x5A;
+}  // namespace
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -52,9 +57,19 @@ void FlutterWindow::OnDestroy() {
 }
 
 LRESULT
-FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
+FlutterWindow::MessageHandler(HWND hwnd, UINT const received_message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // window_manager can send WM_CLOSE from inside a Dart call. Destroying the
+  // window there shuts the engine down under running Dart code, which aborts
+  // the app, so close from the message loop once Dart has returned.
+  if (received_message == WM_CLOSE &&
+      ::PostMessage(hwnd, kDeferredClose, wparam, lparam)) {
+    return 0;
+  }
+  const UINT message =
+      received_message == kDeferredClose ? WM_CLOSE : received_message;
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

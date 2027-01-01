@@ -10,7 +10,7 @@
 ; Keep the extension lists in sync with lib/services/media_scanner_service.dart.
 
 #define MyAppName "Zevix Pro"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Zevix"
 #define MyAppExeName "zevix_pro.exe"
 #define MyAppRegKey "ZevixPro"
